@@ -137,8 +137,11 @@
       <button class="acao" id="btnCompras" onclick="mostrar('compras')">Compras<span class="n" id="comprasPendentes"></span></button>
       <button class="acao" id="btnInventario" style="grid-column:1/-1" onclick="abrirInventario()">Inventário<span class="n" id="inventarioResumo">contagem física do estoque</span></button>
     </div>
-    <input class="busca" id="buscaSaldo" type="search" placeholder="Buscar material ou local…" oninput="renderSaldo()">
-    <div id="listaSaldo"></div>
+    <button class="secundario" id="btnListaSaldo" onclick="alternarListaSaldo()">Ver lista de materiais</button>
+    <div id="blocoListaSaldo" class="oculto">
+      <input class="busca" id="buscaSaldo" type="search" placeholder="Buscar material ou local…" oninput="renderSaldo()" style="margin-top:12px">
+      <div id="listaSaldo"></div>
+    </div>
   </section>
 
   <!-- LANÇAMENTO -->
@@ -341,6 +344,7 @@ function apiConfigurada(){
 }
 
 var state = { materials: [], workOrders: [], people: [], movements: [], requisitions: [], purchaseOrders: [], users: [], inventory: null, lastInventory: null };
+var listaSaldoAberta = false;
 var contagemDigitada = {}; // codigo -> texto digitado e ainda não salvo
 var sessao = null;        // {token, expiraEm, usuario:{nome, perfil}}
 var primeiroAcesso = false;
@@ -646,7 +650,21 @@ function renderTudo(){
   document.getElementById('osAbertas').textContent = abertas ? abertas + ' aberta(s)' : '';
 }
 
+function atualizarBotaoListaSaldo(){
+  var btn = document.getElementById('btnListaSaldo');
+  if (!btn) return;
+  var total = state.materials.length;
+  btn.textContent = (listaSaldoAberta ? 'Ocultar lista de materiais' : 'Ver lista de materiais') +
+    ' (' + total + (total === 1 ? ' item' : ' itens') + ')';
+}
+function alternarListaSaldo(){
+  listaSaldoAberta = !listaSaldoAberta;
+  document.getElementById('blocoListaSaldo').classList.toggle('oculto', !listaSaldoAberta);
+  atualizarBotaoListaSaldo();
+  if (listaSaldoAberta) renderSaldo();
+}
 function renderSaldo(){
+  atualizarBotaoListaSaldo();
   var busca = (document.getElementById('buscaSaldo').value || '').toLowerCase();
   var lista = state.materials.filter(function(m){
     return !busca || (m.description + ' ' + m.code + ' ' + m.location).toLowerCase().indexOf(busca) >= 0;
