@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controle de Estoque Kapplan</title>
+<style>
+  :root{
+    --petroleo:#00586e; --petroleo-escuro:#003d4d; --preto:#111;
+    --fundo:#f2f5f6; --cartao:#fff; --texto:#1c2b30; --cinza:#6b7c82;
+    --borda:#d7e0e3; --ok:#1c7a3d; --alerta:#b3261e; --ambar:#9a6a00;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fundo);color:var(--texto)}
+  header{background:var(--preto);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  header .logo{font-weight:800;letter-spacing:2px;font-size:22px}
+  header .logo span{color:#3fb6c9}
+  header .sub{font-size:13px;color:#cfd8db}
+  header .operador{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:14px}
+  header select{padding:8px;border-radius:8px;border:0;font-size:15px;max-width:190px}
+  .faixa{background:var(--petroleo);height:6px}
+  main{max-width:760px;margin:0 auto;padding:16px 14px 96px}
+  .acoes{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:6px 0 18px}
+  .acao{border:0;border-radius:16px;padding:22px 8px;font-size:19px;font-weight:700;color:#fff;cursor:pointer;background:var(--petroleo)}
+  .acao:active{background:var(--petroleo-escuro)}
+  .acao .n{display:block;font-size:13px;font-weight:500;opacity:.85;margin-top:4px}
+  h2{font-size:18px;margin:18px 0 10px}
+  .busca{width:100%;padding:13px 14px;font-size:16px;border:1px solid var(--borda);border-radius:12px;background:#fff}
+  .item{background:var(--cartao);border:1px solid var(--borda);border-radius:14px;padding:12px 14px;margin:10px 0;display:flex;gap:12px;align-items:center}
+  .item .info{flex:1;min-width:0}
+  .item .desc{font-weight:600}
+  .item .det{font-size:13px;color:var(--cinza);margin-top:2px}
+  .saldo{font-size:20px;font-weight:800;text-align:right;white-space:nowrap}
+  .saldo small{display:block;font-size:12px;font-weight:500;color:var(--cinza)}
+  .baixo{color:var(--alerta)}
+  .fotoBtn{border:1px solid var(--borda);background:#fff;border-radius:10px;padding:8px 10px;cursor:pointer;font-size:14px}
+  label{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
+  input,select,textarea{width:100%;padding:13px;font-size:16px;border:1px solid var(--borda);border-radius:12px;background:#fff;color:var(--texto)}
+  .principal{width:100%;border:0;border-radius:14px;padding:17px;font-size:18px;font-weight:700;color:#fff;background:var(--petroleo);cursor:pointer;margin-top:20px}
+  .principal:disabled{opacity:.55}
+  .secundario{width:100%;border:1px solid var(--borda);border-radius:14px;padding:14px;font-size:16px;background:#fff;cursor:pointer;margin-top:10px}
+  .perigo{background:var(--alerta)}
+  .voltar{background:none;border:0;color:var(--petroleo);font-size:16px;font-weight:600;cursor:pointer;padding:6px 0}
+  nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--borda);display:flex}
+  nav button{flex:1;border:0;background:none;padding:15px 4px;font-size:16px;font-weight:600;color:var(--cinza);cursor:pointer}
+  nav button.ativo{color:var(--petroleo)}
+  .menuMais{display:grid;gap:12px;margin-top:8px}
+  .menuMais button{border:1px solid var(--borda);background:#fff;border-radius:16px;padding:20px;font-size:18px;font-weight:700;text-align:left;cursor:pointer;color:var(--texto)}
+  .selo{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
+  .aberta{background:#e2f2e6;color:var(--ok)} .fechada{background:#f6e3e1;color:var(--alerta)}
+  table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--borda);border-radius:12px;overflow:hidden}
+  th,td{padding:10px;text-align:left;font-size:14px;border-bottom:1px solid var(--borda)}
+  th{background:#eaf1f3}
+  td.num,th.num{text-align:right;white-space:nowrap}
+  .total{font-size:19px;font-weight:800;text-align:right;margin:12px 0}
+  .filtros{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .filtros .largo{grid-column:1/-1}
+  .vazio{color:var(--cinza);text-align:center;padding:26px 10px}
+  #toast{position:fixed;left:14px;right:14px;bottom:82px;background:var(--preto);color:#fff;padding:14px 16px;border-radius:12px;display:none;z-index:30;font-size:15px}
+  #toast.erro{background:var(--alerta)}
+  #carregando{position:fixed;inset:0;background:rgba(255,255,255,.65);display:none;align-items:center;justify-content:center;z-index:40;font-weight:700;color:var(--petroleo-escuro)}
+  #fotoModal{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;align-items:center;justify-content:center;z-index:50;padding:18px}
+  #fotoModal img{max-width:100%;max-height:88vh;border-radius:12px;background:#fff}
+  .oculto{display:none!important}
+  @media (max-width:520px){ .acoes{grid-template-columns:1fr 1fr 1fr;gap:8px} .acao{font-size:16px;padding:18px 4px} header .operador{margin-left:0} }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="logo">KAP<span>PLAN</span></div>
+    <div class="sub">Controle de Estoque</div>
+  </div>
+  <div class="operador">
+    <label for="operador" style="margin:0;color:#fff">Quem lança:</label>
+    <select id="operador"></select>
+  </div>
+</header>
+<div class="faixa"></div>
+
+<main>
+  <!-- INÍCIO -->
+  <section id="view-inicio">
+    <div class="acoes">
+      <button class="acao" onclick="abrirLancamento('ENTRADA')">Entrada</button>
+      <button class="acao" onclick="abrirLancamento('SAIDA')">Saída</button>
+      <button class="acao" onclick="mostrar('oss')">OSs<span class="n" id="osAbertas"></span></button>
+    </div>
+    <input class="busca" id="buscaSaldo" type="search" placeholder="Buscar material ou local…" oninput="renderSaldo()">
+    <div id="listaSaldo"></div>
+  </section>
+
+  <!-- LANÇAMENTO -->
+  <section id="view-lancamento" class="oculto">
+    <button class="voltar" onclick="mostrar('inicio')">‹ Voltar</button>
+    <h2 id="tituloLancamento">Lançamento</h2>
+    <label>Material</label>
+    <select id="fMaterial"></select>
+    <label>Quantidade</label>
+    <input id="fQuantidade" type="number" inputmode="decimal" min="0" step="any" placeholder="0">
+    <div id="blocoOS">
+      <label>Código da OS (aberta)</label>
+      <select id="fOS"></select>
+    </div>
+    <label>Responsável</label>
+    <select id="fResponsavel"></select>
+    <div id="blocoPreco">
+      <label>Preço unitário (opcional — atualiza o catálogo)</label>
+      <input id="fPreco" type="number" inputmode="decimal" min="0" step="any" placeholder="R$">
+    </div>
+    <label>Observação (opcional)</label>
+    <input id="fObs" type="text" placeholder="Ex.: NF, obra, motivo…">
+    <button class="principal" id="btnLancar" onclick="enviarLancamento()">Registrar</button>
+  </section>
+
+  <!-- OSs -->
+  <section id="view-oss" class="oculto">
+    <h2>Ordens de serviço</h2>
+    <button class="secundario" onclick="document.getElementById('novaOS').classList.toggle('oculto')">+ Abrir nova OS</button>
+    <div id="novaOS" class="oculto">
+      <label>Código da OS</label>
+      <input id="osCodigo" type="text" placeholder="Ex.: OS-1042">
+      <label>Cliente / local da obra</label>
+      <input id="osCliente" type="text" placeholder="Ex.: Condomínio X — vaga 12">
+      <button class="principal" onclick="criarOS()">Abrir OS</button>
+    </div>
+    <div id="listaOSs"></div>
+  </section>
+
+  <!-- DETALHE DA OS -->
+  <section id="view-osDetalhe" class="oculto">
+    <button class="voltar" onclick="mostrar('oss')">‹ Voltar</button>
+    <div id="osDetalheConteudo"></div>
+  </section>
+
+  <!-- MAIS -->
+  <section id="view-mais" class="oculto">
+    <h2>Mais</h2>
+    <div class="menuMais">
+      <button onclick="abrirLancamento('DEVOLUCAO')">Devolução de material</button>
+      <button onclick="mostrar('historico')">Histórico e estorno</button>
+      <button onclick="mostrar('cadastros')">Cadastros</button>
+    </div>
+  </section>
+
+  <!-- HISTÓRICO -->
+  <section id="view-historico" class="oculto">
+    <button class="voltar" onclick="mostrar('mais')">‹ Voltar</button>
+    <h2>Histórico de movimentações</h2>
+    <div class="filtros">
+      <input id="hOS" type="search" placeholder="Filtrar por OS" oninput="renderHistorico()">
+      <select id="hTipo" onchange="renderHistorico()">
+        <option value="">Todos os tipos</option>
+        <option>ENTRADA</option><option>SAIDA</option>
+        <option>DEVOLUCAO</option><option>ESTORNO</option>
+      </select>
+      <input id="hMaterial" class="largo" type="search" placeholder="Filtrar por material" oninput="renderHistorico()">
+    </div>
+    <div id="listaHistorico"></div>
+  </section>
+
+  <!-- CADASTROS -->
+  <section id="view-cadastros" class="oculto">
+    <button class="voltar" onclick="mostrar('mais')">‹ Voltar</button>
+    <h2>Material</h2>
+    <label>Código</label>
+    <input id="mCodigo" type="text" placeholder="Código do item">
+    <label>Descrição</label>
+    <input id="mDescricao" type="text" placeholder="Descrição">
+    <label>Unidade</label>
+    <input id="mUnidade" type="text" placeholder="UN, m, cx…">
+    <label>Preço unitário (R$)</label>
+    <input id="mPreco" type="number" inputmode="decimal" min="0" step="any">
+    <label>Estoque mínimo</label>
+    <input id="mMinimo" type="number" inputmode="decimal" min="0" step="any">
+    <label>Local onde fica guardado</label>
+    <input id="mLocal" type="text" placeholder="Prateleira, gaveta, caixa…">
+    <label>Foto (URL, opcional)</label>
+    <input id="mFoto" type="url" placeholder="https://…">
+    <button class="principal" onclick="salvarMaterial()">Salvar material</button>
+    <div id="listaMateriais"></div>
+
+    <h2 style="margin-top:34px">Responsável</h2>
+    <input id="pCodigo" type="hidden">
+    <label>Nome</label>
+    <input id="pNome" type="text" placeholder="Nome">
+    <label>Função</label>
+    <input id="pFuncao" type="text" placeholder="Estoque, instalação…">
+    <button class="principal" onclick="salvarResponsavel()">Salvar responsável</button>
+    <div id="listaResponsaveis"></div>
+  </section>
+</main>
+
+<nav>
+  <button id="nav-inicio" class="ativo" onclick="mostrar('inicio')">Início</button>
+  <button id="nav-oss" onclick="mostrar('oss')">OSs</button>
+  <button id="nav-mais" onclick="mostrar('mais')">Mais</button>
+</nav>
+
+<div id="toast"></div>
+<div id="carregando">Carregando…</div>
+<div id="fotoModal" onclick="this.style.display='none'"><img id="fotoImg" alt="Foto do material"></div>
+
+<script>
+var state = { materials: [], workOrders: [], people: [], movements: [] };
+var tipoAtual = 'ENTRADA';
+var osAtual = '';
+
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function moeda(v){
+  return Number(v || 0).toLocaleString('pt-BR', {style:'currency', currency:'BRL'});
+}
+function qtd(v){
+  return Number(v || 0).toLocaleString('pt-BR', {maximumFractionDigits: 3});
+}
+function toast(msg, erro){
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = erro ? 'erro' : '';
+  t.style.display = 'block';
+  setTimeout(function(){ t.style.display = 'none'; }, 4200);
+}
+function carregando(sim){
+  document.getElementById('carregando').style.display = sim ? 'flex' : 'none';
+}
+function chamar(fn, arg, aoOk){
+  carregando(true);
+  var runner = google.script.run
+    .withSuccessHandler(function(res){
+      carregando(false);
+      if (aoOk) aoOk(res);
+    })
+    .withFailureHandler(function(err){
+      carregando(false);
+      toast(err && err.message ? err.message : 'Erro inesperado.', true);
+    });
+  if (arg === undefined) runner[fn](); else runner[fn](arg);
+}
+function operador(){
+  return document.getElementById('operador').value || '';
+}
+
+function mostrar(view){
+  ['inicio','lancamento','oss','osDetalhe','mais','historico','cadastros'].forEach(function(v){
+    document.getElementById('view-' + v).classList.toggle('oculto', v !== view);
+  });
+  ['inicio','oss','mais'].forEach(function(v){
+    var ativo = v === view || (v === 'oss' && view === 'osDetalhe') ||
+      (v === 'mais' && (view === 'historico' || view === 'cadastros' || view === 'lancamento'));
+    document.getElementById('nav-' + v).classList.toggle('ativo', ativo);
+  });
+  window.scrollTo(0, 0);
+}
+
+function carregar(){
+  chamar('getState', undefined, function(res){
+    state = res;
+    renderTudo();
+  });
+}
+function recarregarComMensagem(res){
+  toast(res && res.message ? res.message : 'Feito.');
+  carregar();
+}
+
+function renderTudo(){
+  renderOperador();
+  renderSaldo();
+  renderOSs();
+  renderHistorico();
+  renderCadastros();
+  var abertas = state.workOrders.filter(function(o){ return o.status !== 'Fechada'; }).length;
+  document.getElementById('osAbertas').textContent = abertas ? abertas + ' aberta(s)' : '';
+}
+
+function renderOperador(){
+  var sel = document.getElementById('operador');
+  var salvo = '';
+  try { salvo = localStorage.getItem('kapplanOperador') || ''; } catch(e) {}
+  var atual = sel.value || salvo;
+  sel.innerHTML = '<option value="">Selecione…</option>' + state.people.map(function(p){
+    return '<option value="' + esc(p.name) + '">' + esc(p.name) + '</option>';
+  }).join('');
+  if (atual) sel.value = atual;
+  sel.onchange = function(){
+    try { localStorage.setItem('kapplanOperador', sel.value); } catch(e) {}
+  };
+}
+
+function renderSaldo(){
+  var busca = (document.getElementById('buscaSaldo').value || '').toLowerCase();
+  var lista = state.materials.filter(function(m){
+    return !busca || (m.description + ' ' + m.code + ' ' + m.location).toLowerCase().indexOf(busca) >= 0;
+  });
+  var el = document.getElementById('listaSaldo');
+  if (!lista.length){
+    el.innerHTML = '<div class="vazio">Nenhum material encontrado.<br>Cadastre em Mais › Cadastros.</div>';
+    return;
+  }
+  el.innerHTML = lista.map(function(m){
+    var baixo = m.minStock > 0 && m.balance <= m.minStock;
+    return '<div class="item"><div class="info">' +
+      '<div class="desc">' + esc(m.description) + '</div>' +
+      '<div class="det">' + esc(m.code) + ' · ' + moeda(m.unitPrice) +
+        (m.location ? ' · Local: ' + esc(m.location) : '') +
+        (baixo ? ' · <span class="baixo"><b>estoque baixo</b></span>' : '') + '</div></div>' +
+      (m.photoUrl ? '<button class="fotoBtn" onclick="verFoto(\'' + esc(m.photoUrl) + '\')">Foto</button>' : '') +
+      '<div class="saldo' + (baixo ? ' baixo' : '') + '">' + qtd(m.balance) +
+        '<small>' + esc(m.unit) + '</small></div></div>';
+  }).join('');
+}
+function verFoto(url){
+  document.getElementById('fotoImg').src = url;
+  document.getElementById('fotoModal').style.display = 'flex';
+}
+
+/* ---------- lançamento ---------- */
+function abrirLancamento(tipo){
+  tipoAtual = tipo;
+  var titulos = {ENTRADA:'Entrada de material', SAIDA:'Saída para OS', DEVOLUCAO:'Devolução de material'};
+  document.getElementById('tituloLancamento').textContent = titulos[tipo];
+  document.getElementById('blocoOS').classList.toggle('oculto', tipo === 'ENTRADA');
+  document.getElementById('blocoPreco').classList.toggle('oculto', tipo !== 'ENTRADA');
+  document.getElementById('fMaterial').innerHTML = state.materials.map(function(m){
+    return '<option value="' + esc(m.code) + '">' + esc(m.description) +
+      ' (saldo ' + qtd(m.balance) + ' ' + esc(m.unit) + ')</option>';
+  }).join('');
+  document.getElementById('fOS').innerHTML = state.workOrders
+    .filter(function(o){ return o.status !== 'Fechada'; })
+    .map(function(o){
+      return '<option value="' + esc(o.code) + '">' + esc(o.code) +
+        (o.client ? ' — ' + esc(o.client) : '') + '</option>';
+    }).join('') || '<option value="">Nenhuma OS aberta</option>';
+  document.getElementById('fResponsavel').innerHTML = state.people.map(function(p){
+    return '<option value="' + esc(p.name) + '">' + esc(p.name) + '</option>';
+  }).join('');
+  if (operador()) document.getElementById('fResponsavel').value = operador();
+  document.getElementById('fQuantidade').value = '';
+  document.getElementById('fPreco').value = '';
+  document.getElementById('fObs').value = '';
+  mostrar('lancamento');
+}
+function enviarLancamento(){
+  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  chamar('createMovement', {
+    type: tipoAtual,
+    materialCode: document.getElementById('fMaterial').value,
+    quantity: document.getElementById('fQuantidade').value,
+    workOrderCode: document.getElementById('fOS').value,
+    responsible: document.getElementById('fResponsavel').value,
+    operator: operador(),
+    unitPrice: document.getElementById('fPreco').value,
+    notes: document.getElementById('fObs').value
+  }, function(res){
+    recarregarComMensagem(res);
+    mostrar('inicio');
+  });
+}
+
+/* ---------- OSs ---------- */
+function renderOSs(){
+  var el = document.getElementById('listaOSs');
+  if (!state.workOrders.length){
+    el.innerHTML = '<div class="vazio">Nenhuma OS ainda. Abra a primeira no botão acima.</div>';
+    return;
+  }
+  el.innerHTML = state.workOrders.map(function(o){
+    var fechada = o.status === 'Fechada';
+    return '<div class="item" onclick="abrirOS(\'' + esc(o.code) + '\')" style="cursor:pointer">' +
+      '<div class="info"><div class="desc">' + esc(o.code) + ' ' +
+      '<span class="selo ' + (fechada ? 'fechada' : 'aberta') + '">' + esc(o.status) + '</span></div>' +
+      '<div class="det">' + esc(o.client) + '</div></div>' +
+      '<div class="saldo">' + moeda(o.total) + '<small>consumo</small></div></div>';
+  }).join('');
+}
+function criarOS(){
+  chamar('createWorkOrder', {
+    code: document.getElementById('osCodigo').value,
+    client: document.getElementById('osCliente').value
+  }, function(res){
+    document.getElementById('osCodigo').value = '';
+    document.getElementById('osCliente').value = '';
+    document.getElementById('novaOS').classList.add('oculto');
+    recarregarComMensagem(res);
+  });
+}
+function abrirOS(code){
+  osAtual = code;
+  var o = null;
+  state.workOrders.forEach(function(x){ if (x.code === code) o = x; });
+  if (!o) return;
+  var fechada = o.status === 'Fechada';
+  var linhas = o.items.map(function(i){
+    return '<tr><td>' + esc(i.description) + '</td>' +
+      '<td class="num">' + qtd(i.quantity) + ' ' + esc(i.unit) + '</td>' +
+      '<td class="num">' + moeda(i.unitPrice) + '</td>' +
+      '<td class="num">' + moeda(i.subtotal) + '</td></tr>';
+  }).join('');
+  document.getElementById('osDetalheConteudo').innerHTML =
+    '<h2>' + esc(o.code) + ' <span class="selo ' + (fechada ? 'fechada' : 'aberta') + '">' + esc(o.status) + '</span></h2>' +
+    '<div class="det" style="color:var(--cinza)">' + esc(o.client) +
+      (o.openedAt ? '<br>Aberta em ' + esc(o.openedAt) : '') +
+      (fechada ? '<br>Fechada em ' + esc(o.closedAt) + ' por ' + esc(o.closedBy) : '') +
+      (o.reopenings ? '<br>Reaberturas:<br>' + esc(o.reopenings).replace(/\n/g, '<br>') : '') + '</div>' +
+    '<h2>Consumo líquido</h2>' +
+    (o.items.length
+      ? '<table><tr><th>Material</th><th class="num">Qtd</th><th class="num">Unit.</th><th class="num">Subtotal</th></tr>' + linhas + '</table>'
+      : '<div class="vazio">Nenhum material lançado nesta OS.</div>') +
+    '<div class="total">Custo total: ' + moeda(o.total) + '</div>' +
+    (fechada
+      ? '<button class="principal" onclick="reabrirOS()">Reabrir OS</button>'
+      : '<button class="principal perigo" onclick="fecharOS()">Fechar OS (trava movimentações)</button>');
+  mostrar('osDetalhe');
+}
+function fecharOS(){
+  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!confirm('Fechar a OS ' + osAtual + '? Ela não aceitará mais saída, devolução nem estorno.')) return;
+  chamar('closeWorkOrder', {code: osAtual, operator: operador()}, function(res){
+    toast(res.message);
+    chamar('getState', undefined, function(s){ state = s; renderTudo(); abrirOS(osAtual); });
+  });
+}
+function reabrirOS(){
+  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  var motivo = prompt('Motivo da reabertura da OS ' + osAtual + ':');
+  if (!motivo) return;
+  chamar('reopenWorkOrder', {code: osAtual, operator: operador(), reason: motivo}, function(res){
+    toast(res.message);
+    chamar('getState', undefined, function(s){ state = s; renderTudo(); abrirOS(osAtual); });
+  });
+}
+
+/* ---------- histórico ---------- */
+function renderHistorico(){
+  var fOS = (document.getElementById('hOS').value || '').toLowerCase();
+  var fTipo = document.getElementById('hTipo').value;
+  var fMat = (document.getElementById('hMaterial').value || '').toLowerCase();
+  var lista = state.movements.filter(function(m){
+    return (!fOS || m.workOrderCode.toLowerCase().indexOf(fOS) >= 0) &&
+           (!fTipo || m.type === fTipo) &&
+           (!fMat || (m.description + ' ' + m.materialCode).toLowerCase().indexOf(fMat) >= 0);
+  });
+  var el = document.getElementById('listaHistorico');
+  if (!lista.length){ el.innerHTML = '<div class="vazio">Nenhuma movimentação encontrada.</div>'; return; }
+  el.innerHTML = lista.map(function(m){
+    return '<div class="item"><div class="info">' +
+      '<div class="desc">' + esc(m.type) + ' · ' + qtd(m.quantity) + ' × ' + esc(m.description) + '</div>' +
+      '<div class="det">' + esc(m.dateTime) +
+        (m.workOrderCode ? ' · OS ' + esc(m.workOrderCode) : '') +
+        ' · Resp.: ' + esc(m.responsible) + ' · Lançado por ' + esc(m.operator) +
+        (m.notes ? '<br>' + esc(m.notes) : '') +
+        (m.originalId ? '<br>Estorno do lançamento ' + esc(m.originalId) : '') +
+      '</div></div>' +
+      '<div class="saldo">' + moeda(m.total) + '<small>' + moeda(m.unitPrice) + '/un</small>' +
+      (m.remainingReversible > 0
+        ? '<br><button class="fotoBtn" onclick="estornar(\'' + esc(m.id) + '\',' + m.remainingReversible + ')">Estornar</button>'
+        : '') +
+      '</div></div>';
+  }).join('');
+}
+function estornar(id, restante){
+  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  var q = prompt('Quantidade a estornar (restam ' + restante + '):', restante);
+  if (!q) return;
+  var motivo = prompt('Motivo do estorno (obrigatório):');
+  if (!motivo) return;
+  chamar('reverseMovement', {id: id, quantity: q, operator: operador(), reason: motivo}, recarregarComMensagem);
+}
+
+/* ---------- cadastros ---------- */
+function renderCadastros(){
+  document.getElementById('listaMateriais').innerHTML = state.materials.map(function(m){
+    return '<div class="item"><div class="info"><div class="desc">' + esc(m.description) + '</div>' +
+      '<div class="det">' + esc(m.code) + ' · ' + moeda(m.unitPrice) +
+      (m.location ? ' · Local: ' + esc(m.location) : '') + '</div></div>' +
+      '<button class="fotoBtn" onclick="editarMaterial(\'' + esc(m.code) + '\')">Editar</button></div>';
+  }).join('');
+  document.getElementById('listaResponsaveis').innerHTML = state.people.map(function(p){
+    return '<div class="item"><div class="info"><div class="desc">' + esc(p.name) + '</div>' +
+      '<div class="det">' + esc(p.role) + '</div></div>' +
+      '<button class="fotoBtn" onclick="editarResponsavel(\'' + esc(p.code) + '\')">Editar</button></div>';
+  }).join('');
+}
+function editarMaterial(code){
+  var m = null;
+  state.materials.forEach(function(x){ if (x.code === code) m = x; });
+  if (!m) return;
+  document.getElementById('mCodigo').value = m.code;
+  document.getElementById('mDescricao').value = m.description;
+  document.getElementById('mUnidade').value = m.unit;
+  document.getElementById('mPreco').value = m.unitPrice;
+  document.getElementById('mMinimo').value = m.minStock;
+  document.getElementById('mLocal').value = m.location;
+  document.getElementById('mFoto').value = m.photoUrl;
+  window.scrollTo(0, 0);
+}
+function salvarMaterial(){
+  chamar('saveMaterial', {
+    code: document.getElementById('mCodigo').value,
+    description: document.getElementById('mDescricao').value,
+    unit: document.getElementById('mUnidade').value,
+    unitPrice: document.getElementById('mPreco').value,
+    minStock: document.getElementById('mMinimo').value,
+    location: document.getElementById('mLocal').value,
+    photoUrl: document.getElementById('mFoto').value
+  }, function(res){
+    ['mCodigo','mDescricao','mUnidade','mPreco','mMinimo','mLocal','mFoto'].forEach(function(id){
+      document.getElementById(id).value = '';
+    });
+    recarregarComMensagem(res);
+  });
+}
+function editarResponsavel(code){
+  var p = null;
+  state.people.forEach(function(x){ if (x.code === code) p = x; });
+  if (!p) return;
+  document.getElementById('pCodigo').value = p.code;
+  document.getElementById('pNome').value = p.name;
+  document.getElementById('pFuncao').value = p.role;
+}
+function salvarResponsavel(){
+  chamar('savePerson', {
+    code: document.getElementById('pCodigo').value,
+    name: document.getElementById('pNome').value,
+    role: document.getElementById('pFuncao').value
+  }, function(res){
+    document.getElementById('pCodigo').value = '';
+    document.getElementById('pNome').value = '';
+    document.getElementById('pFuncao').value = '';
+    recarregarComMensagem(res);
+  });
+}
+
+carregar();
+</script>
+</body>
+</html>

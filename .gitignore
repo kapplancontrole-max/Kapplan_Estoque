@@ -1,0 +1,6 @@
+# Configuração local do clasp (contém o scriptId do seu projeto)
+.clasp.json
+
+# Dependências e arquivos do sistema
+node_modules/
+.DS_Store
