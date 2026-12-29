@@ -754,13 +754,21 @@ function abrirOS(code){
       ? '<button class="principal" onclick="gerarPdfOSFinalizada(\'' + esc(o.code) + '\')">Gerar PDF da OS finalizada</button>' : '') +
     (!ehGestor() ? ''
       : fechada
-        ? '<button class="secundario" onclick="reabrirOS()">Reabrir OS</button>'
-        : '<button class="principal perigo" onclick="fecharOS()">Fechar OS (trava movimentações)</button>');
+        ? '<label>Motivo da reabertura</label><input id="motivoReabertura" type="text" placeholder="Por que reabrir esta OS?">' +
+          '<button class="secundario" onclick="reabrirOS()">Reabrir OS</button>'
+        : '<button class="principal perigo" id="btnFecharOS" onclick="fecharOS()">Fechar OS (trava movimentações)</button>');
   mostrar('osDetalhe');
 }
 function fecharOS(){
   if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
-  if (!confirm('Fechar a OS ' + osAtual + '? Ela não aceitará mais saída, devolução nem estorno.')) return;
+  var btn = document.getElementById('btnFecharOS');
+  if (btn && btn.getAttribute('data-confirmar') !== '1'){
+    btn.setAttribute('data-confirmar', '1');
+    btn.textContent = 'Confirmar fechamento da OS ' + osAtual;
+    toast('Toque de novo para confirmar. Depois de fechada, a OS não aceita mais saída, devolução nem estorno.');
+    return;
+  }
+  if (btn){ btn.disabled = true; btn.textContent = 'Fechando...'; }
   chamar('fecharOS', {code: osAtual, operator: operador()}, function(res){
     toast(res.message);
     chamar('estado', {}, function(s){ state = s; renderTudo(); abrirOS(osAtual); });
@@ -768,8 +776,9 @@ function fecharOS(){
 }
 function reabrirOS(){
   if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
-  var motivo = prompt('Motivo da reabertura da OS ' + osAtual + ':');
-  if (!motivo) return;
+  var campoMotivo = document.getElementById('motivoReabertura');
+  var motivo = campoMotivo ? campoMotivo.value.trim() : '';
+  if (!motivo){ toast('Informe o motivo da reabertura.', true); if (campoMotivo) campoMotivo.focus(); return; }
   chamar('reabrirOS', {code: osAtual, operator: operador(), reason: motivo}, function(res){
     toast(res.message);
     chamar('estado', {}, function(s){ state = s; renderTudo(); abrirOS(osAtual); });
