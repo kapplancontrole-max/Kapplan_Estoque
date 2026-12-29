@@ -74,6 +74,14 @@
   header .sairBtn{border:1px solid #3a4a4f;background:none;color:#fff;border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer}
   header .quem{font-size:14px;text-align:right}
   header .quem small{display:block;color:#cfd8db;font-size:12px}
+  .autoWrap{position:relative}
+  .autoLista{position:absolute;left:0;right:0;top:calc(100% + 4px);background:#fff;border:1px solid var(--borda);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.18);max-height:264px;overflow-y:auto;z-index:35;display:none}
+  .autoItem{padding:11px 13px;cursor:pointer;border-bottom:1px solid #eef3f4}
+  .autoItem:last-child{border-bottom:0}
+  .autoItem.ativo,.autoItem:active{background:#e0eef5}
+  .autoItem .desc{font-weight:600;font-size:15px}
+  .autoItem .det{font-size:13px;color:var(--cinza);margin-top:1px}
+  .autoVazio{padding:12px 13px;color:var(--cinza);font-size:14px}
   @media (max-width:520px){ .acoes{grid-template-columns:1fr 1fr 1fr;gap:8px} .acao{font-size:16px;padding:18px 4px} header .operador{margin-left:0} }
 </style>
 </head>
@@ -137,7 +145,7 @@
     <button class="voltar" onclick="mostrar('inicio')">‹ Voltar</button>
     <h2 id="tituloLancamento">Lançamento</h2>
     <label>Material</label>
-    <select id="fMaterial"></select>
+    <div class="autoWrap"><input id="fMaterial" type="text" autocomplete="off" placeholder="Digite para buscar o material…"></div>
     <label>Quantidade</label>
     <input id="fQuantidade" type="number" inputmode="decimal" min="0" step="any" placeholder="0">
     <div id="blocoOS">
@@ -338,6 +346,115 @@ function toast(msg, erro){
 function carregando(sim){
   document.getElementById('carregando').style.display = sim ? 'flex' : 'none';
 }
+
+/* ---------- busca de material com sugestões ---------- */
+function normalizarTexto(s){
+  return String(s == null ? '' : s).toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
+function filtrarMateriais(termo){
+  var t = normalizarTexto(termo);
+  var achados = [];
+  (state.materials || []).forEach(function(m){
+    var desc = normalizarTexto(m.description);
+    var codigo = normalizarTexto(m.code);
+    var nota = -1;
+    if (!t) nota = 4;
+    else if (desc.indexOf(t) === 0) nota = 0;
+    else if (desc.split(/[^a-z0-9]+/).some(function(p){ return p.indexOf(t) === 0; })) nota = 1;
+    else if (codigo.indexOf(t) === 0) nota = 2;
+    else if (desc.indexOf(t) >= 0 || codigo.indexOf(t) >= 0) nota = 3;
+    if (nota >= 0) achados.push({ m: m, nota: nota });
+  });
+  achados.sort(function(a, b){
+    return a.nota - b.nota ||
+      String(a.m.description).localeCompare(String(b.m.description), 'pt-BR');
+  });
+  return achados.slice(0, 15).map(function(x){ return x.m; });
+}
+function materialPorCodigo(codigo){
+  var achado = null;
+  (state.materials || []).forEach(function(m){ if (String(m.code) === String(codigo)) achado = m; });
+  return achado;
+}
+/* Código válido do campo: só vale o que foi tocado na lista
+   (ou digitado por inteiro, igual à descrição/código). */
+function codigoDoCampo(input){
+  if (!input) return '';
+  var codigo = input.getAttribute('data-codigo') || '';
+  var m = codigo ? materialPorCodigo(codigo) : null;
+  if (m && normalizarTexto(input.value) === normalizarTexto(m.description)) return String(m.code);
+  var t = normalizarTexto(input.value);
+  var exato = null;
+  (state.materials || []).forEach(function(x){
+    if (normalizarTexto(x.description) === t || normalizarTexto(x.code) === t) exato = x;
+  });
+  return exato ? String(exato.code) : '';
+}
+function ligarBuscaMaterial(input){
+  if (!input || input.getAttribute('data-busca-ligada')) return;
+  input.setAttribute('data-busca-ligada', '1');
+  var lista = document.createElement('div');
+  lista.className = 'autoLista';
+  input.parentNode.appendChild(lista);
+  var ativo = -1;
+  var atuais = [];
+  function fechar(){ lista.style.display = 'none'; ativo = -1; }
+  function selecionar(m){
+    input.value = m.description;
+    input.setAttribute('data-codigo', String(m.code));
+    fechar();
+  }
+  function desenhar(){
+    atuais = filtrarMateriais(input.value);
+    ativo = -1;
+    if (!atuais.length){
+      lista.innerHTML = '<div class="autoVazio">Nenhum material com esse nome ou código.</div>';
+    } else {
+      lista.innerHTML = atuais.map(function(m, i){
+        return '<div class="autoItem" data-i="' + i + '"><div class="desc">' + esc(m.description) + '</div>' +
+          '<div class="det">' + esc(m.code) + ' · saldo ' + qtd(m.balance) + ' ' + esc(m.unit) +
+          (m.location ? ' · Local: ' + esc(m.location) : '') + '</div></div>';
+      }).join('');
+      Array.prototype.forEach.call(lista.querySelectorAll('.autoItem'), function(el){
+        el.addEventListener('mousedown', function(ev){
+          ev.preventDefault();
+          selecionar(atuais[Number(el.getAttribute('data-i'))]);
+        });
+      });
+    }
+    lista.style.display = 'block';
+  }
+  function marcar(){
+    Array.prototype.forEach.call(lista.querySelectorAll('.autoItem'), function(el, i){
+      el.classList.toggle('ativo', i === ativo);
+      if (i === ativo) el.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  input.addEventListener('input', function(){
+    input.removeAttribute('data-codigo');
+    desenhar();
+  });
+  input.addEventListener('focus', desenhar);
+  input.addEventListener('keydown', function(ev){
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp'){
+      ev.preventDefault();
+      if (lista.style.display !== 'block') desenhar();
+      ativo = ev.key === 'ArrowDown'
+        ? Math.min(ativo + 1, atuais.length - 1)
+        : Math.max(ativo - 1, 0);
+      marcar();
+    } else if (ev.key === 'Enter' && ativo >= 0 && atuais[ativo]){
+      ev.preventDefault();
+      selecionar(atuais[ativo]);
+    } else if (ev.key === 'Escape'){
+      fechar();
+    }
+  });
+  document.addEventListener('click', function(ev){
+    if (!input.parentNode.contains(ev.target)) fechar();
+  });
+}
 /* Chama a API JSON do Apps Script.
    Content-Type text/plain de propósito: evita o preflight (OPTIONS),
    que o Apps Script não responde. O corpo continua sendo JSON. */
@@ -532,10 +649,10 @@ function abrirLancamento(tipo){
   document.getElementById('tituloLancamento').textContent = titulos[tipo];
   document.getElementById('blocoOS').classList.toggle('oculto', tipo === 'ENTRADA');
   document.getElementById('blocoPreco').classList.toggle('oculto', tipo !== 'ENTRADA');
-  document.getElementById('fMaterial').innerHTML = state.materials.map(function(m){
-    return '<option value="' + esc(m.code) + '">' + esc(m.description) +
-      ' (saldo ' + qtd(m.balance) + ' ' + esc(m.unit) + ')</option>';
-  }).join('');
+  var campoMaterial = document.getElementById('fMaterial');
+  campoMaterial.value = '';
+  campoMaterial.removeAttribute('data-codigo');
+  ligarBuscaMaterial(campoMaterial);
   document.getElementById('fOS').innerHTML = state.workOrders
     .filter(function(o){ return o.status !== 'Fechada'; })
     .map(function(o){
@@ -553,9 +670,15 @@ function abrirLancamento(tipo){
 }
 function enviarLancamento(){
   if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
+  var codigoMaterial = codigoDoCampo(document.getElementById('fMaterial'));
+  if (!codigoMaterial){
+    toast('Escolha o material na lista de sugestões, tocando no item certo.', true);
+    document.getElementById('fMaterial').focus();
+    return;
+  }
   chamar('lancamento', {
     type: tipoAtual,
-    materialCode: document.getElementById('fMaterial').value,
+    materialCode: codigoMaterial,
     quantity: document.getElementById('fQuantidade').value,
     workOrderCode: document.getElementById('fOS').value,
     responsible: document.getElementById('fResponsavel').value,
@@ -788,12 +911,6 @@ function salvarResponsavel(){
 }
 
 /* ---------- lançar OS / separação / compras ---------- */
-function opcoesMateriais(selecionado){
-  return state.materials.map(function(m){
-    return '<option value="' + esc(m.code) + '"' + (m.code === selecionado ? ' selected' : '') + '>' +
-      esc(m.description) + ' (saldo ' + qtd(m.balance) + ' ' + esc(m.unit) + ')</option>';
-  }).join('');
-}
 function abrirLancarOS(){
   document.getElementById('loCodigo').value = '';
   document.getElementById('loCliente').value = '';
@@ -804,10 +921,12 @@ function abrirLancarOS(){
 function adicionarItemReq(){
   var div = document.createElement('div');
   div.className = 'linhaItem';
-  div.innerHTML = '<div><label>Material</label><select class="loMaterial">' + opcoesMateriais('') + '</select></div>' +
+  div.innerHTML = '<div><label>Material</label><div class="autoWrap">' +
+    '<input class="loMaterial" type="text" autocomplete="off" placeholder="Digite para buscar…"></div></div>' +
     '<div><label>Qtd</label><input class="loQtd" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
     '<button class="remover" title="Remover item" onclick="this.parentNode.remove()">×</button>';
   document.getElementById('loItens').appendChild(div);
+  ligarBuscaMaterial(div.querySelector('.loMaterial'));
 }
 function enviarLancarOS(){
   if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
@@ -815,7 +934,16 @@ function enviarLancarOS(){
   var linhas = document.querySelectorAll('#loItens .linhaItem');
   for (var i = 0; i < linhas.length; i++){
     var q = linhas[i].querySelector('.loQtd').value;
-    if (Number(q) > 0) itens.push({materialCode: linhas[i].querySelector('.loMaterial').value, quantity: q});
+    if (Number(q) > 0){
+      var campo = linhas[i].querySelector('.loMaterial');
+      var codigo = codigoDoCampo(campo);
+      if (!codigo){
+        toast('No item ' + (i + 1) + ', escolha o material na lista de sugestões, tocando no item certo.', true);
+        campo.focus();
+        return;
+      }
+      itens.push({materialCode: codigo, quantity: q});
+    }
   }
   if (!itens.length){ toast('Informe pelo menos um material com quantidade.', true); return; }
   chamar('lancarOS', {
