@@ -726,7 +726,7 @@ function abrirSeparacao(code){
         '<div class="grade"><label style="margin:0">Quanto separou</label>' +
         '<input class="sepQtd" data-codigo="' + esc(i.code) + '" type="number" inputmode="decimal" min="0" step="any" value="' + sugerido + '"></div></div>';
     }).join('') +
-    '<button class="principal" onclick="enviarSeparacao(\'' + esc(req.id) + '\',\'' + esc(code) + '\')">Validar separação</button>';
+    '<button class="principal" id="btnValidarSeparacao" onclick="enviarSeparacao(\'' + esc(req.id) + '\',\'' + esc(code) + '\')">Validar separação</button>';
   mostrar('separacao');
 }
 function enviarSeparacao(reqId, code){
@@ -736,7 +736,14 @@ function enviarSeparacao(reqId, code){
   for (var i = 0; i < campos.length; i++){
     itens.push({materialCode: campos[i].getAttribute('data-codigo'), separated: campos[i].value || 0});
   }
-  if (!confirm('Validar a separação da OS ' + code + '? O separado baixa do estoque e o que faltar gera ordem de compra.')) return;
+  var btn = document.getElementById('btnValidarSeparacao');
+  if (btn && btn.getAttribute('data-confirmar') !== '1'){
+    btn.setAttribute('data-confirmar', '1');
+    btn.textContent = 'Confirmar validação da OS ' + code;
+    toast('Confira as quantidades e toque de novo para confirmar. O separado baixa do estoque e o que faltar gera ordem de compra.');
+    return;
+  }
+  if (btn){ btn.disabled = true; btn.textContent = 'Validando...'; }
   chamar('separarOS', {requisitionId: reqId, workOrderCode: code, operator: operador(), items: itens}, function(res){
     toast(res.message);
     chamar('estado', {}, function(s){ state = s; renderTudo(); abrirOS(code); });
