@@ -19,7 +19,15 @@ var HEADERS = {
   OSs: ['CodigoOS', 'ClienteLocal', 'Status', 'DataAbertura', 'DataFechamento', 'FechadaPor', 'Reaberturas'],
   Responsaveis: ['Codigo', 'Nome', 'Funcao', 'Ativo'],
   Movimentacoes: ['ID', 'DataHora', 'Tipo', 'CodigoMaterial', 'Descricao', 'Quantidade', 'CodigoOS',
-    'ResponsavelRetirada', 'LancadoPor', 'MotivoObs', 'LancamentoOriginalID', 'PrecoUnitario', 'ValorTotal']
+    'ResponsavelRetirada', 'LancadoPor', 'MotivoObs', 'LancamentoOriginalID', 'PrecoUnitario', 'ValorTotal'],
+  // Fluxo requisição -> separação -> ordem de compra (criadas sozinhas se faltarem)
+  Requisicoes: ['ID', 'CodigoOS', 'Status', 'CriadaPor', 'DataCriacao', 'SeparadaPor', 'DataSeparacao'],
+  ItensRequisicao: ['ID', 'RequisicaoID', 'CodigoOS', 'CodigoMaterial', 'Descricao',
+    'QuantidadePedida', 'QuantidadeSeparada', 'QuantidadeFaltante'],
+  OrdensCompra: ['ID', 'CodigoOS', 'RequisicaoID', 'Status', 'DataCriacao', 'ValorEstimado',
+    'UltimoRecebimentoPor', 'DataUltimoRecebimento'],
+  ItensOrdemCompra: ['ID', 'OrdemID', 'CodigoOS', 'CodigoMaterial', 'Descricao',
+    'QuantidadeFaltante', 'QuantidadeRecebida', 'PrecoUnitarioEstimado', 'ValorEstimado']
 };
 
 function doGet() {
@@ -60,6 +68,9 @@ function doPost(e) {
       case 'reabrirOS':        resultado = reopenWorkOrder(dados); break;
       case 'salvarMaterial':   resultado = saveMaterial(dados); break;
       case 'salvarResponsavel': resultado = savePerson(dados); break;
+      case 'lancarOS':         resultado = createWorkOrderWithRequisition(dados); break;
+      case 'separarOS':        resultado = separateRequisition(dados); break;
+      case 'receberOrdem':     resultado = receivePurchaseOrder(dados); break;
       default:
         throw new Error('Ação desconhecida: "' + acao + '".');
     }
@@ -320,7 +331,11 @@ function getState() {
     };
   }).reverse();
 
-  return { materials: materials, workOrders: workOrders, people: people, movements: movements };
+  var reqData = requisitionsAndOrders_(matByCode, balances);
+  return {
+    materials: materials, workOrders: workOrders, people: people, movements: movements,
+    requisitions: reqData.requisitions, purchaseOrders: reqData.purchaseOrders
+  };
 }
 
 /* ---------------- validações ---------------- */
@@ -577,4 +592,339 @@ function savePerson(payload) {
     }
     return { ok: true, message: 'Responsável salvo.' };
   });
+}
+
+/* ---------------- requisição, separação e ordem de compra ----------------
+ *
+ * Fluxo: Ivanildo "lança a OS" já com a lista requisitada -> OS nasce
+ * "Pendente de verificação". O operador do estoque separa o que achou:
+ * o separado vira SAIDA para a OS; o que faltou gera uma Ordem de Compra
+ * e a OS vai para "Aguardando compra" (ou "Separada", se atendeu tudo).
+ * Ao receber a compra, lança ENTRADA e em seguida SAIDA para a OS;
+ * quando a ordem completa, fecha como "Recebida" e a OS volta a "Separada".
+ */
+
+function setWorkOrderStatus_(osRow, status) {
+  sheet_('OSs').getRange(osRow._row, 3).setValue(status);
+}
+
+/** Junta itens repetidos do payload e valida material/quantidade. */
+function normalizeItems_(items, qtyField) {
+  if (!items || !items.length) throw new Error('Informe pelo menos um item.');
+  var byCode = {};
+  var order = [];
+  items.forEach(function (it) {
+    var code = str_(it.materialCode);
+    var qty = num_(it[qtyField]);
+    if (!code) throw new Error('Selecione o material de cada item.');
+    if (!(qty > 0)) throw new Error('Quantidade deve ser maior que zero em todos os itens.');
+    if (!byCode[code]) { byCode[code] = 0; order.push(code); }
+    byCode[code] += qty;
+  });
+  return order.map(function (code) {
+    var material = findMaterial_(code);
+    if (!material) throw new Error('Material ' + code + ' não encontrado no catálogo.');
+    return { material: material, code: code, quantity: byCode[code] };
+  });
+}
+
+/** Lançar OS: cria a OS com a requisição; nasce "Pendente de verificação". */
+function createWorkOrderWithRequisition(payload) {
+  return withLock_(function () {
+    var code = str_(payload.code);
+    var client = str_(payload.client);
+    var operator = str_(payload.operator);
+    if (!code) throw new Error('Informe o código da OS.');
+    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (findWorkOrder_(code)) throw new Error('Já existe uma OS com o código ' + code + '.');
+    var items = normalizeItems_(payload.items, 'quantity');
+
+    sheet_('OSs').appendRow([code, client, 'Pendente de verificação', new Date(), '', '', '']);
+    var reqId = newId_('REQ');
+    sheet_('Requisicoes').appendRow([reqId, code, 'Pendente de verificação', operator, new Date(), '', '']);
+    var shItems = sheet_('ItensRequisicao');
+    items.forEach(function (it) {
+      shItems.appendRow([newId_('ITREQ'), reqId, code, it.code,
+        str_(it.material.Descricao), it.quantity, '', '']);
+    });
+    return { ok: true, message: 'OS ' + code + ' lançada e pendente de verificação no estoque.' };
+  });
+}
+
+function findRequisition_(reqId, workOrderCode) {
+  var found = null;
+  rows_('Requisicoes').forEach(function (r) {
+    if (reqId && str_(r.ID) === reqId) found = r;
+    else if (!reqId && workOrderCode && str_(r.CodigoOS) === workOrderCode &&
+             str_(r.Status) === 'Pendente de verificação') found = r;
+  });
+  return found;
+}
+
+/**
+ * Separação: payload { requisitionId, workOrderCode, operator,
+ *                       items: [{materialCode, separated}] }
+ * Item não informado conta como 0 separado (faltou tudo).
+ */
+function separateRequisition(payload) {
+  return withLock_(function () {
+    var operator = str_(payload.operator);
+    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    var req = findRequisition_(str_(payload.requisitionId), str_(payload.workOrderCode));
+    if (!req) throw new Error('Requisição pendente não encontrada para esta OS.');
+    if (str_(req.Status) !== 'Pendente de verificação') {
+      throw new Error('Esta requisição já foi separada (' + str_(req.Status) + ').');
+    }
+    var osCode = str_(req.CodigoOS);
+    var os = requireOpenWorkOrder_(osCode);
+
+    var reqItems = rows_('ItensRequisicao').filter(function (i) {
+      return str_(i.RequisicaoID) === str_(req.ID);
+    });
+    if (!reqItems.length) throw new Error('Requisição sem itens.');
+
+    var separatedBy = {};
+    (payload.items || []).forEach(function (it) {
+      var code = str_(it.materialCode);
+      var qty = num_(it.separated);
+      if (qty < 0) throw new Error('Quantidade separada não pode ser negativa.');
+      separatedBy[code] = (separatedBy[code] || 0) + qty;
+    });
+
+    var balances = computeBalances_(rows_('Movimentacoes'));
+    // valida tudo antes de gravar qualquer coisa
+    var plan = reqItems.map(function (i) {
+      var code = str_(i.CodigoMaterial);
+      var asked = num_(i.QuantidadePedida);
+      var separated = separatedBy[code] || 0;
+      if (separated > asked) {
+        throw new Error('Separado maior que o pedido em ' + str_(i.Descricao) +
+          ': pedido ' + asked + ', separado ' + separated + '.');
+      }
+      var balance = balances[code] || 0;
+      if (separated > balance) {
+        throw new Error('Saldo insuficiente para separar ' + str_(i.Descricao) +
+          ': saldo ' + balance + ', separado ' + separated + '.');
+      }
+      var material = findMaterial_(code);
+      return {
+        row: i, code: code, asked: asked, separated: separated,
+        missing: asked - separated,
+        description: str_(i.Descricao),
+        unitPrice: material ? num_(material.PrecoUnitario) : 0
+      };
+    });
+
+    var shItems = sheet_('ItensRequisicao');
+    var missingItems = [];
+    plan.forEach(function (p) {
+      shItems.getRange(p.row._row, 7, 1, 2).setValues([[p.separated, p.missing]]);
+      if (p.separated > 0) {
+        appendMovement_({
+          type: 'SAIDA', materialCode: p.code, description: p.description,
+          quantity: p.separated, workOrderCode: osCode,
+          responsible: operator, operator: operator,
+          notes: 'Separação da requisição ' + str_(req.ID),
+          unitPrice: p.unitPrice
+        });
+      }
+      if (p.missing > 0) missingItems.push(p);
+    });
+
+    var orderId = '';
+    if (missingItems.length) {
+      orderId = newId_('OC');
+      var estimated = 0;
+      missingItems.forEach(function (p) { estimated += p.missing * p.unitPrice; });
+      sheet_('OrdensCompra').appendRow([orderId, osCode, str_(req.ID),
+        'Aguardando compra', new Date(), estimated, '', '']);
+      var shOrderItems = sheet_('ItensOrdemCompra');
+      missingItems.forEach(function (p) {
+        shOrderItems.appendRow([newId_('ITOC'), orderId, osCode, p.code, p.description,
+          p.missing, 0, p.unitPrice, p.missing * p.unitPrice]);
+      });
+    }
+
+    var newStatus = missingItems.length ? 'Aguardando compra' : 'Separada';
+    var shReq = sheet_('Requisicoes');
+    shReq.getRange(req._row, 3).setValue(newStatus);
+    shReq.getRange(req._row, 6, 1, 2).setValues([[operator, new Date()]]);
+    setWorkOrderStatus_(os, newStatus);
+    recalcBalances_();
+    return {
+      ok: true,
+      message: missingItems.length
+        ? 'Separação registrada. Faltaram ' + missingItems.length +
+          ' item(ns): ordem de compra ' + orderId + ' gerada para a OS ' + osCode + '.'
+        : 'Separação registrada: tudo atendido do estoque para a OS ' + osCode + '.'
+    };
+  });
+}
+
+/**
+ * Recebimento da ordem de compra: payload { orderId, operator,
+ *   items: [{materialCode, received, unitPrice (opcional)}] }
+ * Cada item recebido lança ENTRADA e em seguida SAIDA para a OS.
+ */
+function receivePurchaseOrder(payload) {
+  return withLock_(function () {
+    var operator = str_(payload.operator);
+    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    var orderId = str_(payload.orderId);
+    var order = null;
+    rows_('OrdensCompra').forEach(function (o) {
+      if (str_(o.ID) === orderId) order = o;
+    });
+    if (!order) throw new Error('Ordem de compra não encontrada.');
+    if (str_(order.Status) === 'Recebida') throw new Error('Esta ordem já foi totalmente recebida.');
+    var osCode = str_(order.CodigoOS);
+    var os = requireOpenWorkOrder_(osCode);
+
+    var orderItems = rows_('ItensOrdemCompra').filter(function (i) {
+      return str_(i.OrdemID) === orderId;
+    });
+    var receivedBy = {};
+    (payload.items || []).forEach(function (it) {
+      var code = str_(it.materialCode);
+      var qty = num_(it.received);
+      if (qty < 0) throw new Error('Quantidade recebida não pode ser negativa.');
+      if (!receivedBy[code]) receivedBy[code] = { qty: 0, unitPrice: null };
+      receivedBy[code].qty += qty;
+      if (it.unitPrice !== '' && it.unitPrice !== null && it.unitPrice !== undefined) {
+        receivedBy[code].unitPrice = num_(it.unitPrice);
+      }
+    });
+
+    var anyReceived = false;
+    var plan = orderItems.map(function (i) {
+      var code = str_(i.CodigoMaterial);
+      var missing = num_(i.QuantidadeFaltante);
+      var already = num_(i.QuantidadeRecebida);
+      var info = receivedBy[code] || { qty: 0, unitPrice: null };
+      if (info.qty > missing - already) {
+        throw new Error('Recebido maior que o faltante em ' + str_(i.Descricao) +
+          ': faltam ' + (missing - already) + ', recebido ' + info.qty + '.');
+      }
+      if (info.qty > 0) anyReceived = true;
+      var material = findMaterial_(code);
+      return {
+        row: i, code: code, missing: missing, already: already,
+        received: info.qty, unitPriceIn: info.unitPrice, material: material,
+        description: str_(i.Descricao),
+        catalogPrice: material ? num_(material.PrecoUnitario) : num_(i.PrecoUnitarioEstimado)
+      };
+    });
+    if (!anyReceived) throw new Error('Informe a quantidade recebida de pelo menos um item.');
+
+    var shOrderItems = sheet_('ItensOrdemCompra');
+    var complete = true;
+    plan.forEach(function (p) {
+      var totalReceived = p.already + p.received;
+      if (totalReceived < p.missing) complete = false;
+      if (p.received <= 0) return;
+      var price = p.unitPriceIn !== null ? p.unitPriceIn : p.catalogPrice;
+      if (p.unitPriceIn !== null && p.material) {
+        sheet_('Materiais').getRange(p.material._row, 4).setValue(price);
+      }
+      appendMovement_({
+        type: 'ENTRADA', materialCode: p.code, description: p.description,
+        quantity: p.received, workOrderCode: '',
+        responsible: operator, operator: operator,
+        notes: 'Recebimento da ordem de compra ' + orderId + ' (OS ' + osCode + ')',
+        unitPrice: price
+      });
+      appendMovement_({
+        type: 'SAIDA', materialCode: p.code, description: p.description,
+        quantity: p.received, workOrderCode: osCode,
+        responsible: operator, operator: operator,
+        notes: 'Item comprado da ordem ' + orderId + ' direto para a OS',
+        unitPrice: price
+      });
+      shOrderItems.getRange(p.row._row, 7).setValue(totalReceived);
+    });
+
+    var shOrder = sheet_('OrdensCompra');
+    shOrder.getRange(order._row, 4).setValue(complete ? 'Recebida' : 'Recebimento parcial');
+    shOrder.getRange(order._row, 7, 1, 2).setValues([[operator, new Date()]]);
+    if (complete) {
+      // sem outra ordem aberta para a OS, ela volta a "Separada"
+      var otherOpen = rows_('OrdensCompra').some(function (o) {
+        return str_(o.CodigoOS) === osCode && str_(o.ID) !== orderId &&
+               str_(o.Status) !== 'Recebida';
+      });
+      if (!otherOpen && str_(os.Status) === 'Aguardando compra') {
+        setWorkOrderStatus_(os, 'Separada');
+      }
+      rows_('Requisicoes').forEach(function (r) {
+        if (str_(r.ID) === str_(order.RequisicaoID) && str_(r.Status) === 'Aguardando compra') {
+          sheet_('Requisicoes').getRange(r._row, 3).setValue('Separada');
+        }
+      });
+    }
+    recalcBalances_();
+    return {
+      ok: true,
+      message: complete
+        ? 'Ordem de compra ' + orderId + ' recebida por completo; material lançado na OS ' + osCode + '.'
+        : 'Recebimento parcial registrado na ordem ' + orderId + '; ainda falta item para a OS ' + osCode + '.'
+    };
+  });
+}
+
+/** Requisições e ordens de compra já enriquecidas para a tela. */
+function requisitionsAndOrders_(matByCode, balances) {
+  var reqItemsByReq = {};
+  rows_('ItensRequisicao').forEach(function (i) {
+    var key = str_(i.RequisicaoID);
+    if (!reqItemsByReq[key]) reqItemsByReq[key] = [];
+    var code = str_(i.CodigoMaterial);
+    var mat = matByCode[code] || {};
+    reqItemsByReq[key].push({
+      code: code, description: str_(i.Descricao),
+      unit: mat.unit || '', location: mat.location || '', photoUrl: mat.photoUrl || '',
+      unitPrice: mat.unitPrice || 0, balance: balances[code] || 0,
+      asked: num_(i.QuantidadePedida),
+      separated: i.QuantidadeSeparada === '' ? null : num_(i.QuantidadeSeparada),
+      missing: i.QuantidadeFaltante === '' ? null : num_(i.QuantidadeFaltante)
+    });
+  });
+  var requisitions = rows_('Requisicoes').map(function (r) {
+    return {
+      id: str_(r.ID), workOrderCode: str_(r.CodigoOS), status: str_(r.Status),
+      createdBy: str_(r.CriadaPor), createdAt: dateStr_(r.DataCriacao),
+      separatedBy: str_(r.SeparadaPor), separatedAt: dateStr_(r.DataSeparacao),
+      items: reqItemsByReq[str_(r.ID)] || []
+    };
+  }).reverse();
+
+  var orderItemsByOrder = {};
+  rows_('ItensOrdemCompra').forEach(function (i) {
+    var key = str_(i.OrdemID);
+    if (!orderItemsByOrder[key]) orderItemsByOrder[key] = [];
+    var code = str_(i.CodigoMaterial);
+    var mat = matByCode[code] || {};
+    orderItemsByOrder[key].push({
+      code: code, description: str_(i.Descricao), unit: mat.unit || '',
+      missing: num_(i.QuantidadeFaltante), received: num_(i.QuantidadeRecebida),
+      pending: Math.max(0, num_(i.QuantidadeFaltante) - num_(i.QuantidadeRecebida)),
+      estimatedUnitPrice: num_(i.PrecoUnitarioEstimado),
+      estimatedTotal: num_(i.ValorEstimado)
+    });
+  });
+  var purchaseOrders = rows_('OrdensCompra').map(function (o) {
+    var items = orderItemsByOrder[str_(o.ID)] || [];
+    var pendingTotal = 0;
+    items.forEach(function (i) { pendingTotal += i.pending * i.estimatedUnitPrice; });
+    return {
+      id: str_(o.ID), workOrderCode: str_(o.CodigoOS),
+      requisitionId: str_(o.RequisicaoID), status: str_(o.Status),
+      createdAt: dateStr_(o.DataCriacao), estimatedTotal: num_(o.ValorEstimado),
+      pendingTotal: pendingTotal,
+      lastReceivedBy: str_(o.UltimoRecebimentoPor),
+      lastReceivedAt: dateStr_(o.DataUltimoRecebimento),
+      items: items
+    };
+  }).reverse();
+
+  return { requisitions: requisitions, purchaseOrders: purchaseOrders };
 }

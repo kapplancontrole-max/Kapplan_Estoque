@@ -48,6 +48,13 @@
   .menuMais button{border:1px solid var(--borda);background:#fff;border-radius:16px;padding:20px;font-size:18px;font-weight:700;text-align:left;cursor:pointer;color:var(--texto)}
   .selo{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
   .aberta{background:#e2f2e6;color:var(--ok)} .fechada{background:#f6e3e1;color:var(--alerta)}
+  .pendente{background:#fff1cf;color:var(--ambar)} .compra{background:#fde8d7;color:#9a4a00}
+  .separada{background:#e0eef5;color:var(--petroleo-escuro)}
+  .acoes2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:-6px 0 18px}
+  .linhaItem{display:grid;grid-template-columns:1fr 92px 44px;gap:8px;margin:10px 0;align-items:end}
+  .linhaItem .remover{border:1px solid var(--borda);background:#fff;border-radius:12px;height:48px;font-size:18px;cursor:pointer}
+  .sepItem{background:var(--cartao);border:1px solid var(--borda);border-radius:14px;padding:12px 14px;margin:10px 0}
+  .sepItem .grade{display:grid;grid-template-columns:1fr 110px;gap:10px;align-items:end;margin-top:8px}
   table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--borda);border-radius:12px;overflow:hidden}
   th,td{padding:10px;text-align:left;font-size:14px;border-bottom:1px solid var(--borda)}
   th{background:#eaf1f3}
@@ -95,6 +102,10 @@
       <button class="acao" onclick="abrirLancamento('SAIDA')">Saída</button>
       <button class="acao" onclick="mostrar('oss')">OSs<span class="n" id="osAbertas"></span></button>
     </div>
+    <div class="acoes2">
+      <button class="acao" onclick="abrirLancarOS()">Lançar OS<span class="n">com requisição de materiais</span></button>
+      <button class="acao" onclick="mostrar('compras')">Compras<span class="n" id="comprasPendentes"></span></button>
+    </div>
     <input class="busca" id="buscaSaldo" type="search" placeholder="Buscar material ou local…" oninput="renderSaldo()">
     <div id="listaSaldo"></div>
   </section>
@@ -140,6 +151,40 @@
   <section id="view-osDetalhe" class="oculto">
     <button class="voltar" onclick="mostrar('oss')">‹ Voltar</button>
     <div id="osDetalheConteudo"></div>
+  </section>
+
+
+  <!-- LANÇAR OS COM REQUISIÇÃO -->
+  <section id="view-lancarOS" class="oculto">
+    <button class="voltar" onclick="mostrar('inicio')">‹ Voltar</button>
+    <h2>Lançar OS com requisição</h2>
+    <p style="color:var(--cinza);margin:0">A OS nasce <b>pendente de verificação</b>: o estoque separa o que tem e o que faltar vira ordem de compra.</p>
+    <label>Código da OS</label>
+    <input id="loCodigo" type="text" placeholder="Ex.: OS-1042">
+    <label>Cliente / local da obra</label>
+    <input id="loCliente" type="text" placeholder="Ex.: Condomínio X — vaga 12">
+    <h2>Materiais requisitados</h2>
+    <div id="loItens"></div>
+    <button class="secundario" onclick="adicionarItemReq()">+ Adicionar material</button>
+    <button class="principal" onclick="enviarLancarOS()">Lançar OS</button>
+  </section>
+
+  <!-- SEPARAÇÃO -->
+  <section id="view-separacao" class="oculto">
+    <button class="voltar" onclick="mostrar('oss')">‹ Voltar</button>
+    <div id="separacaoConteudo"></div>
+  </section>
+
+  <!-- ORDENS DE COMPRA -->
+  <section id="view-compras" class="oculto">
+    <h2>Ordens de compra</h2>
+    <div id="listaCompras"></div>
+  </section>
+
+  <!-- DETALHE / RECEBIMENTO DA ORDEM -->
+  <section id="view-ordemDetalhe" class="oculto">
+    <button class="voltar" onclick="mostrar('compras')">‹ Voltar</button>
+    <div id="ordemConteudo"></div>
   </section>
 
   <!-- MAIS -->
@@ -224,7 +269,8 @@ function apiConfigurada(){
     CONFIG.APPS_SCRIPT_URL.indexOf('https://') === 0;
 }
 
-var state = { materials: [], workOrders: [], people: [], movements: [] };
+var state = { materials: [], workOrders: [], people: [], movements: [], requisitions: [], purchaseOrders: [] };
+var ordemAtual = '';
 var tipoAtual = 'ENTRADA';
 var osAtual = '';
 
@@ -290,11 +336,11 @@ function operador(){
 }
 
 function mostrar(view){
-  ['inicio','lancamento','oss','osDetalhe','mais','historico','cadastros'].forEach(function(v){
+  ['inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','mais','historico','cadastros'].forEach(function(v){
     document.getElementById('view-' + v).classList.toggle('oculto', v !== view);
   });
   ['inicio','oss','mais'].forEach(function(v){
-    var ativo = v === view || (v === 'oss' && view === 'osDetalhe') ||
+    var ativo = v === view || (v === 'oss' && (view === 'osDetalhe' || view === 'separacao')) ||
       (v === 'mais' && (view === 'historico' || view === 'cadastros' || view === 'lancamento'));
     document.getElementById('nav-' + v).classList.toggle('ativo', ativo);
   });
@@ -318,6 +364,10 @@ function renderTudo(){
   renderOSs();
   renderHistorico();
   renderCadastros();
+  renderCompras();
+  var pendCompras = (state.purchaseOrders || []).filter(function(o){ return o.status !== 'Recebida'; }).length;
+  document.getElementById('comprasPendentes').textContent =
+    pendCompras ? pendCompras + ' aguardando' : '';
   var abertas = state.workOrders.filter(function(o){ return o.status !== 'Fechada'; }).length;
   document.getElementById('osAbertas').textContent = abertas ? abertas + ' aberta(s)' : '';
 }
@@ -407,6 +457,13 @@ function enviarLancamento(){
 }
 
 /* ---------- OSs ---------- */
+function seloStatus(status){
+  var classe = status === 'Fechada' ? 'fechada'
+    : status === 'Pendente de verificação' ? 'pendente'
+    : status === 'Aguardando compra' ? 'compra'
+    : status === 'Separada' ? 'separada' : 'aberta';
+  return '<span class="selo ' + classe + '">' + esc(status) + '</span>';
+}
 function renderOSs(){
   var el = document.getElementById('listaOSs');
   if (!state.workOrders.length){
@@ -416,8 +473,7 @@ function renderOSs(){
   el.innerHTML = state.workOrders.map(function(o){
     var fechada = o.status === 'Fechada';
     return '<div class="item" onclick="abrirOS(\'' + esc(o.code) + '\')" style="cursor:pointer">' +
-      '<div class="info"><div class="desc">' + esc(o.code) + ' ' +
-      '<span class="selo ' + (fechada ? 'fechada' : 'aberta') + '">' + esc(o.status) + '</span></div>' +
+      '<div class="info"><div class="desc">' + esc(o.code) + ' ' + seloStatus(o.status) + '</div>' +
       '<div class="det">' + esc(o.client) + '</div></div>' +
       '<div class="saldo">' + moeda(o.total) + '<small>consumo</small></div></div>';
   }).join('');
@@ -446,7 +502,7 @@ function abrirOS(code){
       '<td class="num">' + moeda(i.subtotal) + '</td></tr>';
   }).join('');
   document.getElementById('osDetalheConteudo').innerHTML =
-    '<h2>' + esc(o.code) + ' <span class="selo ' + (fechada ? 'fechada' : 'aberta') + '">' + esc(o.status) + '</span></h2>' +
+    '<h2>' + esc(o.code) + ' ' + seloStatus(o.status) + '</h2>' +
     '<div class="det" style="color:var(--cinza)">' + esc(o.client) +
       (o.openedAt ? '<br>Aberta em ' + esc(o.openedAt) : '') +
       (fechada ? '<br>Fechada em ' + esc(o.closedAt) + ' por ' + esc(o.closedBy) : '') +
@@ -456,6 +512,7 @@ function abrirOS(code){
       ? '<table><tr><th>Material</th><th class="num">Qtd</th><th class="num">Unit.</th><th class="num">Subtotal</th></tr>' + linhas + '</table>'
       : '<div class="vazio">Nenhum material lançado nesta OS.</div>') +
     '<div class="total">Custo total: ' + moeda(o.total) + '</div>' +
+    blocoRequisicaoOS(o) +
     (fechada
       ? '<button class="principal" onclick="reabrirOS()">Reabrir OS</button>'
       : '<button class="principal perigo" onclick="fecharOS()">Fechar OS (trava movimentações)</button>');
@@ -577,6 +634,177 @@ function salvarResponsavel(){
     document.getElementById('pNome').value = '';
     document.getElementById('pFuncao').value = '';
     recarregarComMensagem(res);
+  });
+}
+
+/* ---------- lançar OS / separação / compras ---------- */
+function opcoesMateriais(selecionado){
+  return state.materials.map(function(m){
+    return '<option value="' + esc(m.code) + '"' + (m.code === selecionado ? ' selected' : '') + '>' +
+      esc(m.description) + ' (saldo ' + qtd(m.balance) + ' ' + esc(m.unit) + ')</option>';
+  }).join('');
+}
+function abrirLancarOS(){
+  document.getElementById('loCodigo').value = '';
+  document.getElementById('loCliente').value = '';
+  document.getElementById('loItens').innerHTML = '';
+  adicionarItemReq();
+  mostrar('lancarOS');
+}
+function adicionarItemReq(){
+  var div = document.createElement('div');
+  div.className = 'linhaItem';
+  div.innerHTML = '<div><label>Material</label><select class="loMaterial">' + opcoesMateriais('') + '</select></div>' +
+    '<div><label>Qtd</label><input class="loQtd" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
+    '<button class="remover" title="Remover item" onclick="this.parentNode.remove()">×</button>';
+  document.getElementById('loItens').appendChild(div);
+}
+function enviarLancarOS(){
+  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  var itens = [];
+  var linhas = document.querySelectorAll('#loItens .linhaItem');
+  for (var i = 0; i < linhas.length; i++){
+    var q = linhas[i].querySelector('.loQtd').value;
+    if (Number(q) > 0) itens.push({materialCode: linhas[i].querySelector('.loMaterial').value, quantity: q});
+  }
+  if (!itens.length){ toast('Informe pelo menos um material com quantidade.', true); return; }
+  chamar('lancarOS', {
+    code: document.getElementById('loCodigo').value,
+    client: document.getElementById('loCliente').value,
+    operator: operador(), items: itens
+  }, function(res){
+    recarregarComMensagem(res);
+    mostrar('oss');
+  });
+}
+function requisicaoDaOS(code){
+  var achada = null;
+  (state.requisitions || []).forEach(function(r){ if (r.workOrderCode === code) achada = r; });
+  return achada;
+}
+function blocoRequisicaoOS(o){
+  var req = requisicaoDaOS(o.code);
+  var html = '';
+  if (req){
+    html += '<h2>Requisição</h2><table><tr><th>Material</th><th class="num">Pedido</th>' +
+      '<th class="num">Separado</th><th class="num">Faltou</th></tr>' +
+      req.items.map(function(i){
+        return '<tr><td>' + esc(i.description) + '</td><td class="num">' + qtd(i.asked) + ' ' + esc(i.unit) + '</td>' +
+          '<td class="num">' + (i.separated === null ? '—' : qtd(i.separated)) + '</td>' +
+          '<td class="num">' + (i.missing === null ? '—' : qtd(i.missing)) + '</td></tr>';
+      }).join('') + '</table>' +
+      (req.separatedBy ? '<div class="det" style="color:var(--cinza);margin-top:6px">Separado por ' +
+        esc(req.separatedBy) + ' em ' + esc(req.separatedAt) + '</div>' : '');
+    if (req.status === 'Pendente de verificação' && o.status !== 'Fechada'){
+      html += '<button class="principal" onclick="abrirSeparacao(\'' + esc(o.code) + '\')">Separar materiais</button>';
+    }
+  }
+  var ordens = (state.purchaseOrders || []).filter(function(oc){ return oc.workOrderCode === o.code; });
+  if (ordens.length){
+    html += '<h2>Ordens de compra</h2>' + ordens.map(function(oc){
+      return '<div class="item" onclick="abrirOrdem(\'' + esc(oc.id) + '\')" style="cursor:pointer">' +
+        '<div class="info"><div class="desc">' + esc(oc.id) + ' ' + seloStatus(oc.status === 'Recebida' ? 'Separada' : 'Aguardando compra') + '</div>' +
+        '<div class="det">' + esc(oc.status) + ' · ' + esc(oc.createdAt) + '</div></div>' +
+        '<div class="saldo">' + moeda(oc.pendingTotal) + '<small>falta comprar</small></div></div>';
+    }).join('');
+  }
+  return html;
+}
+function abrirSeparacao(code){
+  var req = requisicaoDaOS(code);
+  if (!req){ toast('Requisição não encontrada.', true); return; }
+  document.getElementById('separacaoConteudo').innerHTML =
+    '<h2>Separação da OS ' + esc(code) + '</h2>' +
+    '<p style="color:var(--cinza);margin:0">Confira item a item e informe quanto achou. ' +
+    'O separado baixa do estoque para a OS; o que faltar vira ordem de compra.</p>' +
+    req.items.map(function(i){
+      var sugerido = Math.min(i.asked, Math.max(0, i.balance));
+      return '<div class="sepItem"><div class="desc" style="font-weight:600">' + esc(i.description) + '</div>' +
+        '<div class="det" style="color:var(--cinza);font-size:13px">Pedido: ' + qtd(i.asked) + ' ' + esc(i.unit) +
+        ' · Saldo: ' + qtd(i.balance) + ' ' + esc(i.unit) +
+        (i.location ? ' · Local: ' + esc(i.location) : '') + '</div>' +
+        '<div class="grade"><label style="margin:0">Quanto separou</label>' +
+        '<input class="sepQtd" data-codigo="' + esc(i.code) + '" type="number" inputmode="decimal" min="0" step="any" value="' + sugerido + '"></div></div>';
+    }).join('') +
+    '<button class="principal" onclick="enviarSeparacao(\'' + esc(req.id) + '\',\'' + esc(code) + '\')">Validar separação</button>';
+  mostrar('separacao');
+}
+function enviarSeparacao(reqId, code){
+  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  var itens = [];
+  var campos = document.querySelectorAll('.sepQtd');
+  for (var i = 0; i < campos.length; i++){
+    itens.push({materialCode: campos[i].getAttribute('data-codigo'), separated: campos[i].value || 0});
+  }
+  if (!confirm('Validar a separação da OS ' + code + '? O separado baixa do estoque e o que faltar gera ordem de compra.')) return;
+  chamar('separarOS', {requisitionId: reqId, workOrderCode: code, operator: operador(), items: itens}, function(res){
+    toast(res.message);
+    chamar('estado', {}, function(s){ state = s; renderTudo(); abrirOS(code); });
+  });
+}
+function renderCompras(){
+  var el = document.getElementById('listaCompras');
+  if (!el) return;
+  var ordens = state.purchaseOrders || [];
+  if (!ordens.length){
+    el.innerHTML = '<div class="vazio">Nenhuma ordem de compra. Elas nascem sozinhas quando falta material na separação de uma OS.</div>';
+    return;
+  }
+  el.innerHTML = ordens.map(function(oc){
+    return '<div class="item" onclick="abrirOrdem(\'' + esc(oc.id) + '\')" style="cursor:pointer">' +
+      '<div class="info"><div class="desc">OS ' + esc(oc.workOrderCode) + ' ' +
+      seloStatus(oc.status === 'Recebida' ? 'Separada' : 'Aguardando compra') + '</div>' +
+      '<div class="det">' + esc(oc.id) + ' · ' + esc(oc.status) + ' · ' + esc(oc.createdAt) + '</div></div>' +
+      '<div class="saldo">' + moeda(oc.pendingTotal) + '<small>falta comprar</small></div></div>';
+  }).join('');
+}
+function abrirOrdem(id){
+  ordemAtual = id;
+  var oc = null;
+  (state.purchaseOrders || []).forEach(function(x){ if (x.id === id) oc = x; });
+  if (!oc) return;
+  var recebida = oc.status === 'Recebida';
+  document.getElementById('ordemConteudo').innerHTML =
+    '<h2>Ordem de compra — OS ' + esc(oc.workOrderCode) + '</h2>' +
+    '<div class="det" style="color:var(--cinza)">' + esc(oc.id) + ' · ' + esc(oc.status) +
+    ' · criada em ' + esc(oc.createdAt) +
+    (oc.lastReceivedBy ? '<br>Último recebimento: ' + esc(oc.lastReceivedBy) + ' em ' + esc(oc.lastReceivedAt) : '') + '</div>' +
+    oc.items.map(function(i){
+      return '<div class="sepItem"><div class="desc" style="font-weight:600">' + esc(i.description) + '</div>' +
+        '<div class="det" style="color:var(--cinza);font-size:13px">Faltou: ' + qtd(i.missing) + ' ' + esc(i.unit) +
+        ' · Já recebido: ' + qtd(i.received) + ' · Pendente: <b>' + qtd(i.pending) + '</b>' +
+        ' · Estimado: ' + moeda(i.estimatedUnitPrice) + '/un</div>' +
+        (recebida || i.pending <= 0 ? '' :
+          '<div class="grade"><div><label>Qtd recebida agora</label>' +
+          '<input class="recQtd" data-codigo="' + esc(i.code) + '" type="number" inputmode="decimal" min="0" step="any" value="' + i.pending + '"></div>' +
+          '<div><label>Preço real/un (opcional)</label>' +
+          '<input class="recPreco" data-codigo="' + esc(i.code) + '" type="number" inputmode="decimal" min="0" step="any" placeholder="R$"></div></div>') +
+        '</div>';
+    }).join('') +
+    '<div class="total">Falta comprar: ' + moeda(oc.pendingTotal) + '</div>' +
+    (recebida ? '<div class="vazio">Ordem totalmente recebida e lançada na OS.</div>'
+      : '<button class="principal" onclick="enviarRecebimento()">Registrar recebimento</button>');
+  mostrar('ordemDetalhe');
+}
+function enviarRecebimento(){
+  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  var precos = {};
+  var camposPreco = document.querySelectorAll('.recPreco');
+  for (var j = 0; j < camposPreco.length; j++){
+    precos[camposPreco[j].getAttribute('data-codigo')] = camposPreco[j].value;
+  }
+  var itens = [];
+  var campos = document.querySelectorAll('.recQtd');
+  for (var i = 0; i < campos.length; i++){
+    var codigo = campos[i].getAttribute('data-codigo');
+    if (Number(campos[i].value) > 0){
+      itens.push({materialCode: codigo, received: campos[i].value, unitPrice: precos[codigo] || ''});
+    }
+  }
+  if (!itens.length){ toast('Informe a quantidade recebida de pelo menos um item.', true); return; }
+  chamar('receberOrdem', {orderId: ordemAtual, operator: operador(), items: itens}, function(res){
+    toast(res.message);
+    chamar('estado', {}, function(s){ state = s; renderTudo(); abrirOrdem(ordemAtual); });
   });
 }
 
