@@ -69,6 +69,11 @@
   #fotoModal{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;align-items:center;justify-content:center;z-index:50;padding:18px}
   #fotoModal img{max-width:100%;max-height:88vh;border-radius:12px;background:#fff}
   .oculto{display:none!important}
+  #view-login{max-width:420px;margin:34px auto 0;background:var(--cartao);border:1px solid var(--borda);border-radius:18px;padding:22px}
+  #view-login h2{margin-top:0}
+  header .sairBtn{border:1px solid #3a4a4f;background:none;color:#fff;border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer}
+  header .quem{font-size:14px;text-align:right}
+  header .quem small{display:block;color:#cfd8db;font-size:12px}
   @media (max-width:520px){ .acoes{grid-template-columns:1fr 1fr 1fr;gap:8px} .acao{font-size:16px;padding:18px 4px} header .operador{margin-left:0} }
 </style>
 </head>
@@ -78,9 +83,9 @@
     <div class="logo">KAP<span>PLAN</span></div>
     <div class="sub">Controle de Estoque</div>
   </div>
-  <div class="operador">
-    <label for="operador" style="margin:0;color:#fff">Quem lança:</label>
-    <select id="operador"></select>
+  <div class="operador oculto" id="blocoUsuario">
+    <div class="quem"><span id="usuarioNome"></span><small id="usuarioPerfil"></small></div>
+    <button class="sairBtn" onclick="sair()">Sair</button>
   </div>
 </header>
 <div class="faixa"></div>
@@ -95,16 +100,33 @@
 </div>
 
 <main>
+  <!-- LOGIN -->
+  <section id="view-login" class="oculto">
+    <h2 id="loginTitulo">Entrar</h2>
+    <p id="loginTexto" style="color:var(--cinza);margin:0">Entre com seu nome e senha. Cada pessoa só mexe no que o perfil dela permite.</p>
+    <label>Nome</label>
+    <input id="loginNome" type="text" autocomplete="username" placeholder="Seu nome">
+    <label id="loginSenhaLabel">Senha</label>
+    <input id="loginSenha" type="password" autocomplete="current-password" placeholder="Senha"
+      onkeydown="if(event.key==='Enter')entrar()">
+    <div id="loginConfirmaBloco" class="oculto">
+      <label>Repita a senha</label>
+      <input id="loginSenha2" type="password" autocomplete="new-password" placeholder="Repita a senha"
+        onkeydown="if(event.key==='Enter')entrar()">
+    </div>
+    <button class="principal" id="btnEntrar" onclick="entrar()">Entrar</button>
+  </section>
+
   <!-- INÍCIO -->
   <section id="view-inicio">
     <div class="acoes">
-      <button class="acao" onclick="abrirLancamento('ENTRADA')">Entrada</button>
-      <button class="acao" onclick="abrirLancamento('SAIDA')">Saída</button>
+      <button class="acao" id="btnEntrada" onclick="abrirLancamento('ENTRADA')">Entrada</button>
+      <button class="acao" id="btnSaida" onclick="abrirLancamento('SAIDA')">Saída</button>
       <button class="acao" onclick="mostrar('oss')">OSs<span class="n" id="osAbertas"></span></button>
     </div>
-    <div class="acoes2">
-      <button class="acao" onclick="abrirLancarOS()">Lançar OS<span class="n">com requisição de materiais</span></button>
-      <button class="acao" onclick="mostrar('compras')">Compras<span class="n" id="comprasPendentes"></span></button>
+    <div class="acoes2" id="acoes2">
+      <button class="acao" id="btnLancarOS" onclick="abrirLancarOS()">Lançar OS<span class="n">com requisição de materiais</span></button>
+      <button class="acao" id="btnCompras" onclick="mostrar('compras')">Compras<span class="n" id="comprasPendentes"></span></button>
     </div>
     <input class="busca" id="buscaSaldo" type="search" placeholder="Buscar material ou local…" oninput="renderSaldo()">
     <div id="listaSaldo"></div>
@@ -136,7 +158,7 @@
   <!-- OSs -->
   <section id="view-oss" class="oculto">
     <h2>Ordens de serviço</h2>
-    <button class="secundario" onclick="document.getElementById('novaOS').classList.toggle('oculto')">+ Abrir nova OS</button>
+    <button class="secundario" id="btnNovaOS" onclick="document.getElementById('novaOS').classList.toggle('oculto')">+ Abrir nova OS</button>
     <div id="novaOS" class="oculto">
       <label>Código da OS</label>
       <input id="osCodigo" type="text" placeholder="Ex.: OS-1042">
@@ -191,9 +213,9 @@
   <section id="view-mais" class="oculto">
     <h2>Mais</h2>
     <div class="menuMais">
-      <button onclick="abrirLancamento('DEVOLUCAO')">Devolução de material</button>
-      <button onclick="mostrar('historico')">Histórico e estorno</button>
-      <button onclick="mostrar('cadastros')">Cadastros</button>
+      <button id="menuDevolucao" onclick="abrirLancamento('DEVOLUCAO')">Devolução de material</button>
+      <button id="menuHistorico" onclick="mostrar('historico')">Histórico e estorno</button>
+      <button id="menuCadastros" onclick="mostrar('cadastros')">Cadastros</button>
     </div>
   </section>
 
@@ -242,6 +264,25 @@
     <input id="pFuncao" type="text" placeholder="Estoque, instalação…">
     <button class="principal" onclick="salvarResponsavel()">Salvar responsável</button>
     <div id="listaResponsaveis"></div>
+
+    <h2 style="margin-top:34px">Usuários e senhas</h2>
+    <p style="color:var(--cinza);margin:0">Quem entra no sistema e o que cada perfil pode fazer.
+    <b>Gestor</b> pode tudo. <b>Separador</b> dá entrada/saída/devolução e separa OSs.
+    <b>Observador</b> só visualiza estoque e OSs e gera o PDF da OS finalizada.
+    Usuário sem senha definida não consegue entrar.</p>
+    <input id="uCodigo" type="hidden">
+    <label>Nome</label>
+    <input id="uNome" type="text" placeholder="Nome de quem vai entrar">
+    <label>Perfil</label>
+    <select id="uPerfil">
+      <option>Gestor</option>
+      <option>Separador</option>
+      <option selected>Observador</option>
+    </select>
+    <label>Senha (preencha para criar ou trocar a senha)</label>
+    <input id="uSenha" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres">
+    <button class="principal" onclick="salvarUsuario()">Salvar usuário</button>
+    <div id="listaUsuarios"></div>
   </section>
 </main>
 
@@ -269,7 +310,9 @@ function apiConfigurada(){
     CONFIG.APPS_SCRIPT_URL.indexOf('https://') === 0;
 }
 
-var state = { materials: [], workOrders: [], people: [], movements: [], requisitions: [], purchaseOrders: [] };
+var state = { materials: [], workOrders: [], people: [], movements: [], requisitions: [], purchaseOrders: [], users: [] };
+var sessao = null;        // {token, expiraEm, usuario:{nome, perfil}}
+var primeiroAcesso = false;
 var ordemAtual = '';
 var tipoAtual = 'ENTRADA';
 var osAtual = '';
@@ -308,7 +351,7 @@ function chamar(acao, dados, aoOk){
   fetch(CONFIG.APPS_SCRIPT_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ acao: acao, dados: dados || {} })
+    body: JSON.stringify({ acao: acao, dados: dados || {}, token: sessao ? sessao.token : '' })
   })
   .then(function(resp){
     if (!resp.ok) throw new Error('O servidor respondeu ' + resp.status + '. Confira a URL da implantação.');
@@ -320,6 +363,7 @@ function chamar(acao, dados, aoOk){
     catch (e) { throw new Error('Resposta inesperada do servidor. Confira se a URL é a da implantação (/exec) e se o acesso é "Qualquer pessoa".'); }
     carregando(false);
     if (!res.ok){
+      if (res.codigo === 'SESSAO' && sessao){ encerrarSessaoLocal(); mostrarLogin(); }
       toast(res.erro || 'Erro inesperado.', true);
       return;
     }
@@ -332,11 +376,92 @@ function chamar(acao, dados, aoOk){
   });
 }
 function operador(){
-  return document.getElementById('operador').value || '';
+  return sessao && sessao.usuario ? sessao.usuario.nome : '';
+}
+function perfil(){
+  return sessao && sessao.usuario ? sessao.usuario.perfil : '';
+}
+function ehGestor(){ return perfil() === 'Gestor'; }
+function ehSeparador(){ return perfil() === 'Separador'; }
+function ehObservador(){ return perfil() === 'Observador'; }
+
+/* ---------- login / sessão ---------- */
+function guardarSessao(res){
+  sessao = { token: res.token, expiraEm: res.expiraEm, usuario: res.usuario };
+  try { localStorage.setItem('kapplanSessao', JSON.stringify(sessao)); } catch(e) {}
+}
+function encerrarSessaoLocal(){
+  sessao = null;
+  try { localStorage.removeItem('kapplanSessao'); } catch(e) {}
+  document.getElementById('blocoUsuario').classList.add('oculto');
+}
+function mostrarLogin(){
+  ['inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','mais','historico','cadastros']
+    .forEach(function(v){ document.getElementById('view-' + v).classList.add('oculto'); });
+  document.getElementById('view-login').classList.remove('oculto');
+  chamar('statusAcesso', {}, function(res){
+    primeiroAcesso = !!(res && res.primeiroAcesso);
+    document.getElementById('loginTitulo').textContent =
+      primeiroAcesso ? 'Primeiro acesso do gestor' : 'Entrar';
+    document.getElementById('loginTexto').textContent = primeiroAcesso
+      ? 'Ivanildo, crie a sua senha de gestor (mínimo 6 caracteres). Depois, em Mais > Cadastros, você cria as senhas do separador e de quem só observa.'
+      : 'Entre com seu nome e senha. Cada pessoa só mexe no que o perfil dela permite.';
+    document.getElementById('loginNome').value = primeiroAcesso ? 'Ivanildo' : '';
+    document.getElementById('loginSenhaLabel').textContent =
+      primeiroAcesso ? 'Crie sua senha' : 'Senha';
+    document.getElementById('loginConfirmaBloco').classList.toggle('oculto', !primeiroAcesso);
+    document.getElementById('btnEntrar').textContent =
+      primeiroAcesso ? 'Criar senha e entrar' : 'Entrar';
+  });
+}
+function entrar(){
+  var nome = document.getElementById('loginNome').value.trim();
+  var senha = document.getElementById('loginSenha').value;
+  if (!nome || !senha){ toast('Informe nome e senha.', true); return; }
+  if (primeiroAcesso && senha !== document.getElementById('loginSenha2').value){
+    toast('As senhas não conferem. Digite a mesma senha nos dois campos.', true);
+    return;
+  }
+  chamar(primeiroAcesso ? 'primeiroAcesso' : 'login',
+    { name: nome, password: senha }, function(res){
+      guardarSessao(res);
+      document.getElementById('loginSenha').value = '';
+      document.getElementById('loginSenha2').value = '';
+      document.getElementById('view-login').classList.add('oculto');
+      toast('Bem-vindo, ' + res.usuario.nome + ' (' + res.usuario.perfil + ').');
+      carregar();
+      mostrar('inicio');
+    });
+}
+function sair(){
+  chamar('logout', {}, function(){
+    encerrarSessaoLocal();
+    mostrarLogin();
+    toast('Você saiu do sistema.');
+  });
+}
+function aplicarPerfil(){
+  document.getElementById('blocoUsuario').classList.toggle('oculto', !sessao);
+  if (sessao && sessao.usuario){
+    document.getElementById('usuarioNome').textContent = sessao.usuario.nome;
+    document.getElementById('usuarioPerfil').textContent = sessao.usuario.perfil;
+  }
+  var obs = ehObservador();
+  document.getElementById('btnEntrada').classList.toggle('oculto', obs);
+  document.getElementById('btnSaida').classList.toggle('oculto', obs);
+  document.getElementById('btnLancarOS').classList.toggle('oculto', !ehGestor());
+  document.getElementById('btnCompras').classList.toggle('oculto', obs);
+  document.getElementById('acoes2').classList.toggle('oculto', obs);
+  document.getElementById('btnNovaOS').classList.toggle('oculto', !ehGestor());
+  document.getElementById('novaOS').classList.add('oculto');
+  document.getElementById('menuDevolucao').classList.toggle('oculto', obs);
+  document.getElementById('menuHistorico').classList.toggle('oculto', !ehGestor());
+  document.getElementById('menuCadastros').classList.toggle('oculto', !ehGestor());
+  document.getElementById('nav-mais').classList.toggle('oculto', obs);
 }
 
 function mostrar(view){
-  ['inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','mais','historico','cadastros'].forEach(function(v){
+  ['login','inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','mais','historico','cadastros'].forEach(function(v){
     document.getElementById('view-' + v).classList.toggle('oculto', v !== view);
   });
   ['inicio','oss','mais'].forEach(function(v){
@@ -359,31 +484,18 @@ function recarregarComMensagem(res){
 }
 
 function renderTudo(){
-  renderOperador();
+  aplicarPerfil();
   renderSaldo();
   renderOSs();
   renderHistorico();
   renderCadastros();
+  renderUsuarios();
   renderCompras();
   var pendCompras = (state.purchaseOrders || []).filter(function(o){ return o.status !== 'Recebida'; }).length;
   document.getElementById('comprasPendentes').textContent =
     pendCompras ? pendCompras + ' aguardando' : '';
   var abertas = state.workOrders.filter(function(o){ return o.status !== 'Fechada'; }).length;
   document.getElementById('osAbertas').textContent = abertas ? abertas + ' aberta(s)' : '';
-}
-
-function renderOperador(){
-  var sel = document.getElementById('operador');
-  var salvo = '';
-  try { salvo = localStorage.getItem('kapplanOperador') || ''; } catch(e) {}
-  var atual = sel.value || salvo;
-  sel.innerHTML = '<option value="">Selecione…</option>' + state.people.map(function(p){
-    return '<option value="' + esc(p.name) + '">' + esc(p.name) + '</option>';
-  }).join('');
-  if (atual) sel.value = atual;
-  sel.onchange = function(){
-    try { localStorage.setItem('kapplanOperador', sel.value); } catch(e) {}
-  };
 }
 
 function renderSaldo(){
@@ -400,7 +512,7 @@ function renderSaldo(){
     var baixo = m.minStock > 0 && m.balance <= m.minStock;
     return '<div class="item"><div class="info">' +
       '<div class="desc">' + esc(m.description) + '</div>' +
-      '<div class="det">' + esc(m.code) + ' · ' + moeda(m.unitPrice) +
+      '<div class="det">' + esc(m.code) + (ehObservador() ? '' : ' · ' + moeda(m.unitPrice)) +
         (m.location ? ' · Local: ' + esc(m.location) : '') +
         (baixo ? ' · <span class="baixo"><b>estoque baixo</b></span>' : '') + '</div></div>' +
       (m.photoUrl ? '<button class="fotoBtn" onclick="verFoto(\'' + esc(m.photoUrl) + '\')">Foto</button>' : '') +
@@ -440,7 +552,7 @@ function abrirLancamento(tipo){
   mostrar('lancamento');
 }
 function enviarLancamento(){
-  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
   chamar('lancamento', {
     type: tipoAtual,
     materialCode: document.getElementById('fMaterial').value,
@@ -475,7 +587,7 @@ function renderOSs(){
     return '<div class="item" onclick="abrirOS(\'' + esc(o.code) + '\')" style="cursor:pointer">' +
       '<div class="info"><div class="desc">' + esc(o.code) + ' ' + seloStatus(o.status) + '</div>' +
       '<div class="det">' + esc(o.client) + '</div></div>' +
-      '<div class="saldo">' + moeda(o.total) + '<small>consumo</small></div></div>';
+      (ehObservador() ? '' : '<div class="saldo">' + moeda(o.total) + '<small>consumo</small></div>') + '</div>';
   }).join('');
 }
 function criarOS(){
@@ -498,8 +610,8 @@ function abrirOS(code){
   var linhas = o.items.map(function(i){
     return '<tr><td>' + esc(i.description) + '</td>' +
       '<td class="num">' + qtd(i.quantity) + ' ' + esc(i.unit) + '</td>' +
-      '<td class="num">' + moeda(i.unitPrice) + '</td>' +
-      '<td class="num">' + moeda(i.subtotal) + '</td></tr>';
+      (ehObservador() ? '' : '<td class="num">' + moeda(i.unitPrice) + '</td>' +
+      '<td class="num">' + moeda(i.subtotal) + '</td>') + '</tr>';
   }).join('');
   document.getElementById('osDetalheConteudo').innerHTML =
     '<h2>' + esc(o.code) + ' ' + seloStatus(o.status) + '</h2>' +
@@ -509,17 +621,22 @@ function abrirOS(code){
       (o.reopenings ? '<br>Reaberturas:<br>' + esc(o.reopenings).replace(/\n/g, '<br>') : '') + '</div>' +
     '<h2>Consumo líquido</h2>' +
     (o.items.length
-      ? '<table><tr><th>Material</th><th class="num">Qtd</th><th class="num">Unit.</th><th class="num">Subtotal</th></tr>' + linhas + '</table>'
+      ? '<table><tr><th>Material</th><th class="num">Qtd</th>' +
+        (ehObservador() ? '' : '<th class="num">Unit.</th><th class="num">Subtotal</th>') +
+        '</tr>' + linhas + '</table>'
       : '<div class="vazio">Nenhum material lançado nesta OS.</div>') +
-    '<div class="total">Custo total: ' + moeda(o.total) + '</div>' +
+    (ehObservador() ? '' : '<div class="total">Custo total: ' + moeda(o.total) + '</div>') +
     blocoRequisicaoOS(o) +
-    (fechada
-      ? '<button class="principal" onclick="reabrirOS()">Reabrir OS</button>'
-      : '<button class="principal perigo" onclick="fecharOS()">Fechar OS (trava movimentações)</button>');
+    (fechada && (ehGestor() || ehObservador())
+      ? '<button class="principal" onclick="gerarPdfOSFinalizada(\'' + esc(o.code) + '\')">Gerar PDF da OS finalizada</button>' : '') +
+    (!ehGestor() ? ''
+      : fechada
+        ? '<button class="secundario" onclick="reabrirOS()">Reabrir OS</button>'
+        : '<button class="principal perigo" onclick="fecharOS()">Fechar OS (trava movimentações)</button>');
   mostrar('osDetalhe');
 }
 function fecharOS(){
-  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
   if (!confirm('Fechar a OS ' + osAtual + '? Ela não aceitará mais saída, devolução nem estorno.')) return;
   chamar('fecharOS', {code: osAtual, operator: operador()}, function(res){
     toast(res.message);
@@ -527,7 +644,7 @@ function fecharOS(){
   });
 }
 function reabrirOS(){
-  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
   var motivo = prompt('Motivo da reabertura da OS ' + osAtual + ':');
   if (!motivo) return;
   chamar('reabrirOS', {code: osAtual, operator: operador(), reason: motivo}, function(res){
@@ -558,14 +675,14 @@ function renderHistorico(){
         (m.originalId ? '<br>Estorno do lançamento ' + esc(m.originalId) : '') +
       '</div></div>' +
       '<div class="saldo">' + moeda(m.total) + '<small>' + moeda(m.unitPrice) + '/un</small>' +
-      (m.remainingReversible > 0
+      (ehGestor() && m.remainingReversible > 0
         ? '<br><button class="fotoBtn" onclick="estornar(\'' + esc(m.id) + '\',' + m.remainingReversible + ')">Estornar</button>'
         : '') +
       '</div></div>';
   }).join('');
 }
 function estornar(id, restante){
-  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
   var q = prompt('Quantidade a estornar (restam ' + restante + '):', restante);
   if (!q) return;
   var motivo = prompt('Motivo do estorno (obrigatório):');
@@ -577,7 +694,7 @@ function estornar(id, restante){
 function renderCadastros(){
   document.getElementById('listaMateriais').innerHTML = state.materials.map(function(m){
     return '<div class="item"><div class="info"><div class="desc">' + esc(m.description) + '</div>' +
-      '<div class="det">' + esc(m.code) + ' · ' + moeda(m.unitPrice) +
+      '<div class="det">' + esc(m.code) + (ehObservador() ? '' : ' · ' + moeda(m.unitPrice)) +
       (m.location ? ' · Local: ' + esc(m.location) : '') + '</div></div>' +
       '<button class="fotoBtn" onclick="editarMaterial(\'' + esc(m.code) + '\')">Editar</button></div>';
   }).join('');
@@ -586,6 +703,39 @@ function renderCadastros(){
       '<div class="det">' + esc(p.role) + '</div></div>' +
       '<button class="fotoBtn" onclick="editarResponsavel(\'' + esc(p.code) + '\')">Editar</button></div>';
   }).join('');
+}
+function renderUsuarios(){
+  var el = document.getElementById('listaUsuarios');
+  if (!el) return;
+  el.innerHTML = (state.users || []).map(function(u){
+    return '<div class="item"><div class="info"><div class="desc">' + esc(u.name) + '</div>' +
+      '<div class="det">' + esc(u.role) + (u.active ? '' : ' · desativado') +
+      (u.hasPassword ? ' · senha definida' : ' · <b>sem senha (não entra)</b>') + '</div></div>' +
+      '<button class="fotoBtn" onclick="editarUsuario(\'' + esc(u.code) + '\')">Editar</button></div>';
+  }).join('');
+}
+function editarUsuario(code){
+  var u = null;
+  (state.users || []).forEach(function(x){ if (x.code === code) u = x; });
+  if (!u) return;
+  document.getElementById('uCodigo').value = u.code;
+  document.getElementById('uNome').value = u.name;
+  document.getElementById('uPerfil').value = u.role;
+  document.getElementById('uSenha').value = '';
+  document.getElementById('uNome').scrollIntoView();
+}
+function salvarUsuario(){
+  chamar('salvarUsuario', {
+    code: document.getElementById('uCodigo').value,
+    name: document.getElementById('uNome').value,
+    role: document.getElementById('uPerfil').value,
+    password: document.getElementById('uSenha').value
+  }, function(res){
+    document.getElementById('uCodigo').value = '';
+    document.getElementById('uNome').value = '';
+    document.getElementById('uSenha').value = '';
+    recarregarComMensagem(res);
+  });
 }
 function editarMaterial(code){
   var m = null;
@@ -660,7 +810,7 @@ function adicionarItemReq(){
   document.getElementById('loItens').appendChild(div);
 }
 function enviarLancarOS(){
-  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
   var itens = [];
   var linhas = document.querySelectorAll('#loItens .linhaItem');
   for (var i = 0; i < linhas.length; i++){
@@ -695,11 +845,11 @@ function blocoRequisicaoOS(o){
       }).join('') + '</table>' +
       (req.separatedBy ? '<div class="det" style="color:var(--cinza);margin-top:6px">Separado por ' +
         esc(req.separatedBy) + ' em ' + esc(req.separatedAt) + '</div>' : '');
-    if (req.status === 'Pendente de verificação' && o.status !== 'Fechada'){
+    if (req.status === 'Pendente de verificação' && o.status !== 'Fechada' && !ehObservador()){
       html += '<button class="principal" onclick="abrirSeparacao(\'' + esc(o.code) + '\')">Separar materiais</button>';
     }
   }
-  var ordens = (state.purchaseOrders || []).filter(function(oc){ return oc.workOrderCode === o.code; });
+  var ordens = ehObservador() ? [] : (state.purchaseOrders || []).filter(function(oc){ return oc.workOrderCode === o.code; });
   if (ordens.length){
     html += '<h2>Ordens de compra</h2>' + ordens.map(function(oc){
       return '<div class="item" onclick="abrirOrdem(\'' + esc(oc.id) + '\')" style="cursor:pointer">' +
@@ -730,7 +880,7 @@ function abrirSeparacao(code){
   mostrar('separacao');
 }
 function enviarSeparacao(reqId, code){
-  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
   var itens = [];
   var campos = document.querySelectorAll('.sepQtd');
   for (var i = 0; i < campos.length; i++){
@@ -763,7 +913,7 @@ function renderCompras(){
       seloStatus(oc.status === 'Recebida' ? 'Separada' : 'Aguardando compra') + '</div>' +
       '<div class="det">' + esc(oc.id) + ' · ' + esc(oc.status) + ' · ' + esc(oc.createdAt) + '</div></div>' +
       '<div class="saldo">' + moeda(oc.pendingTotal) + '<small>falta comprar</small></div>' +
-      (oc.status === 'Recebida' ? '' :
+      (oc.status === 'Recebida' || !ehGestor() ? '' :
         '<button class="fotoBtn" onclick="event.stopPropagation();gerarPdfPedido(\'' + esc(oc.id) + '\')">PDF</button>') +
       '</div>';
   }).join('');
@@ -840,6 +990,73 @@ function gerarPdfPedido(id){
   toast('Na janela de impressão, escolha "Salvar como PDF".');
   setTimeout(function(){ janela.print(); }, 350);
 }
+
+/* PDF resumo da OS finalizada (observador e gestor) — sem valores. */
+function gerarPdfOSFinalizada(code){
+  var o = null;
+  (state.workOrders || []).forEach(function(x){ if (x.code === code) o = x; });
+  if (!o){ toast('OS não encontrada.', true); return; }
+  if (o.status !== 'Fechada'){ toast('O PDF é da OS finalizada — esta OS ainda não foi fechada.', true); return; }
+  var agora = new Date().toLocaleString('pt-BR');
+  var linhas = (o.items || []).map(function(i, idx){
+    return '<tr><td class="c">' + (idx + 1) + '</td><td>' + esc(i.code) + '</td>' +
+      '<td>' + esc(i.description) + '</td><td class="c">' + esc(i.unit) + '</td>' +
+      '<td class="n"><b>' + qtd(i.quantity) + '</b></td></tr>';
+  }).join('');
+  var meta = [
+    ['OS', o.code],
+    ['Cliente / local', o.client || '—'],
+    ['Status', 'Finalizada'],
+    ['Aberta em', o.openedAt || '—'],
+    ['Finalizada em', o.closedAt || '—'],
+    ['Finalizada por', o.closedBy || '—']
+  ];
+  var doc = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">' +
+    '<title>OS Finalizada ' + esc(o.code) + '</title><style>' +
+    '@page{size:A4;margin:16mm 14mm}' +
+    'body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1c2b30;margin:0;font-size:13px}' +
+    '.cab{background:#111;color:#fff;padding:16px 18px;display:flex;justify-content:space-between;align-items:center}' +
+    '.logo{font-weight:800;letter-spacing:2px;font-size:26px}.logo span{color:#3fb6c9}' +
+    '.cab .sub{font-size:12px;color:#cfd8db;margin-top:2px}' +
+    '.cab .titulo{text-align:right}.cab .titulo b{font-size:20px;display:block}' +
+    '.faixa{background:#00586e;height:6px}' +
+    '.meta{display:grid;grid-template-columns:1fr 1fr;gap:6px 28px;margin:18px 2px}' +
+    '.meta div{display:flex;justify-content:space-between;border-bottom:1px solid #e3eaec;padding:5px 0}' +
+    '.meta span{color:#6b7c82}.meta b{text-align:right}' +
+    'table{width:100%;border-collapse:collapse;margin-top:6px}' +
+    'th{background:#00586e;color:#fff;text-align:left;padding:9px 8px;font-size:12px}' +
+    'td{padding:8px;border-bottom:1px solid #d7e0e3;vertical-align:top}' +
+    'td.n,th.n{text-align:right;white-space:nowrap}td.c,th.c{text-align:center}' +
+    'tr{page-break-inside:avoid}' +
+    '.obs{color:#6b7c82;font-size:12px;margin-top:10px}' +
+    '.rodape{margin-top:34px;border-top:1px solid #d7e0e3;padding-top:10px;color:#6b7c82;font-size:12px;display:flex;justify-content:space-between}' +
+    '@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+    '</style></head><body>' +
+    '<div class="cab"><div><div class="logo">KAP<span>PLAN</span></div>' +
+    '<div class="sub">Controle de Estoque · kapplan.com.br</div></div>' +
+    '<div class="titulo"><b>OS Finalizada</b><span>Emitido em ' + esc(agora) + '</span></div></div>' +
+    '<div class="faixa"></div>' +
+    '<div class="meta">' + meta.map(function(m){
+      return '<div><span>' + esc(m[0]) + '</span><b>' + esc(m[1]) + '</b></div>';
+    }).join('') + '</div>' +
+    '<h3 style="margin:14px 0 4px">Materiais consumidos</h3>' +
+    (o.items && o.items.length
+      ? '<table><thead><tr><th class="c">Item</th><th>Código</th><th>Descrição</th><th class="c">Un.</th>' +
+        '<th class="n">Quantidade</th></tr></thead><tbody>' + linhas + '</tbody></table>'
+      : '<p class="obs">Nenhum material consumido nesta OS.</p>') +
+    '<div class="obs">Resumo de materiais da OS finalizada (consumo líquido: saídas menos devoluções e estornos).</div>' +
+    '<div class="rodape"><span>Gerado pelo Controle de Estoque Kapplan</span><span>' + esc(agora) + '</span></div>' +
+    '</body></html>';
+  var janela = window.open('', '_blank');
+  if (!janela){ toast('O navegador bloqueou a janela do PDF. Permita pop-ups para este site e tente de novo.', true); return; }
+  janela.document.open();
+  janela.document.write(doc);
+  janela.document.close();
+  janela.focus();
+  toast('Na janela de impressão, escolha "Salvar como PDF".');
+  setTimeout(function(){ janela.print(); }, 350);
+}
+
 function abrirOrdem(id){
   ordemAtual = id;
   var oc = null;
@@ -856,7 +1073,7 @@ function abrirOrdem(id){
         '<div class="det" style="color:var(--cinza);font-size:13px">Faltou: ' + qtd(i.missing) + ' ' + esc(i.unit) +
         ' · Já recebido: ' + qtd(i.received) + ' · Pendente: <b>' + qtd(i.pending) + '</b>' +
         ' · Estimado: ' + moeda(i.estimatedUnitPrice) + '/un</div>' +
-        (recebida || i.pending <= 0 ? '' :
+        (recebida || i.pending <= 0 || !ehGestor() ? '' :
           '<div class="grade"><div><label>Qtd recebida agora</label>' +
           '<input class="recQtd" data-codigo="' + esc(i.code) + '" type="number" inputmode="decimal" min="0" step="any" value="' + i.pending + '"></div>' +
           '<div><label>Preço real/un (opcional)</label>' +
@@ -864,13 +1081,14 @@ function abrirOrdem(id){
         '</div>';
     }).join('') +
     '<div class="total">Falta comprar: ' + moeda(oc.pendingTotal) + '</div>' +
-    (recebida ? '' : '<button class="secundario" onclick="gerarPdfPedido(\'' + esc(oc.id) + '\')">Gerar PDF do pedido</button>') +
+    (recebida || !ehGestor() ? '' : '<button class="secundario" onclick="gerarPdfPedido(\'' + esc(oc.id) + '\')">Gerar PDF do pedido</button>') +
     (recebida ? '<div class="vazio">Ordem totalmente recebida e lançada na OS.</div>'
-      : '<button class="principal" onclick="enviarRecebimento()">Registrar recebimento</button>');
+      : ehGestor() ? '<button class="principal" onclick="enviarRecebimento()">Registrar recebimento</button>'
+      : '<div class="vazio">Recebimento da compra é feito pelo gestor.</div>');
   mostrar('ordemDetalhe');
 }
 function enviarRecebimento(){
-  if (!operador()){ toast('Selecione quem está lançando, no topo da tela.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para lançar.', true); return; }
   var precos = {};
   var camposPreco = document.querySelectorAll('.recPreco');
   for (var j = 0; j < camposPreco.length; j++){
@@ -891,11 +1109,22 @@ function enviarRecebimento(){
   });
 }
 
-if (apiConfigurada()){
-  carregar();
-} else {
+if (!apiConfigurada()){
   document.getElementById('avisoConfig').classList.remove('oculto');
-  renderTudo();
+} else {
+  try {
+    var salva = JSON.parse(localStorage.getItem('kapplanSessao') || 'null');
+    if (salva && salva.token && salva.expiraEm && new Date(salva.expiraEm) > new Date()){
+      sessao = salva;
+    }
+  } catch(e) {}
+  if (sessao){
+    aplicarPerfil();
+    carregar();
+    mostrar('inicio');
+  } else {
+    mostrarLogin();
+  }
 }
 </script>
 </body>

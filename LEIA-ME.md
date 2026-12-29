@@ -1,7 +1,8 @@
 # Controle de Estoque Kapplan — GitHub Pages + Apps Script + Planilha
 
 Sistema web multioperador de controle de estoque de materiais elétricos da Kapplan.
-Vários operadores usam o mesmo link, no celular ou no computador, e tudo grava
+Vários operadores usam o mesmo link, no celular ou no computador, cada um com
+**login (nome + senha) e perfil de acesso**, e tudo grava
 direto na planilha do Google **"Kapplan — Controle de Estoque"**
 (conta `kapplancontrole@gmail.com`), que é o banco de dados visível do sistema.
 
@@ -29,14 +30,41 @@ Planilha "Kapplan — Controle de Estoque" (banco de dados)
   (`{ok:true, dados}` ou `{ok:false, erro}`).
 - **Banco:** a planilha, nas abas `Materiais`, `OSs`, `Responsaveis`,
   `Movimentacoes` e, para o fluxo de requisição, `Requisicoes`,
-  `ItensRequisicao`, `OrdensCompra` e `ItensOrdemCompra` (criadas sozinhas
-  pelo código na primeira vez que forem necessárias) — **não renomeie abas
-  nem cabeçalhos**:
+  `ItensRequisicao`, `OrdensCompra` e `ItensOrdemCompra`, além de `Usuarios`
+  (login/perfis; a senha fica só como hash SHA-256 com salt, nunca em texto
+  puro) e `Sessoes` (só o hash do token de cada login, com validade de 12 h)
+  — todas criadas sozinhas pelo código quando necessárias. **Não renomeie
+  abas nem cabeçalhos**:
   `Materiais` (Codigo, Descricao, Unidade, PrecoUnitario, EstoqueMinimo, SaldoAtual,
   FotoURL, Local), `OSs` (CodigoOS, ClienteLocal, Status, DataAbertura, DataFechamento,
   FechadaPor, Reaberturas), `Responsaveis` (Codigo, Nome, Funcao, Ativo) e
   `Movimentacoes` (ID, DataHora, Tipo, CodigoMaterial, Descricao, Quantidade, CodigoOS,
   ResponsavelRetirada, LancadoPor, MotivoObs, LancamentoOriginalID, PrecoUnitario, ValorTotal).
+
+## Acesso: login e perfis
+
+Todo mundo entra com **nome + senha**; a permissão é conferida **no servidor
+em cada ação** (não é só esconder botão: chamada fora do perfil é recusada).
+"Quem lançou" nos registros é quem está logado. A sessão fica lembrada no
+aparelho por até **12 horas** ou até tocar em **Sair**.
+
+| Perfil | Pode |
+|---|---|
+| **Gestor** (Ivanildo) | Tudo: lançar OS, compras e recebimento, fechar/reabrir OS, estorno, cadastros, criar/resetar senhas e definir perfis |
+| **Separador/Operador** (Anthony) | Entrada, saída e devolução de materiais; separar OSs; consultar estoque, OSs e compras. Não lança OS, não recebe compra, não fecha/reabre OS, não estorna, não mexe em cadastros/senhas |
+| **Observador** | Só visualizar estoque e OSs pendentes e finalizadas (sem valores) e gerar o **PDF da OS finalizada** (cabeçalho Kapplan, dados da OS, itens consumidos com descrição/quantidade, sem valores). Nenhuma escrita |
+
+- **Primeiro acesso:** enquanto nenhum gestor tiver senha, a tela de login
+  mostra **"Primeiro acesso do gestor"** — o Ivanildo cria a senha dele
+  (mínimo 6 caracteres) e já entra. Depois disso essa porta fecha.
+- **Criar/resetar senha e trocar perfil:** gestor em **Mais → Cadastros →
+  Usuários e senhas**: escolhe a pessoa, o perfil e digita a senha nova
+  (em branco mantém a atual). Usuário sem senha definida não consegue entrar.
+- Ivanildo e Anthony já nascem como usuários (Gestor e Separador) a partir
+  dos responsáveis cadastrados; falta só o gestor definir as senhas.
+- Esqueceu a própria senha de gestor? Não há recuperação pela tela — é preciso
+  apagar o conteúdo das colunas `Salt`/`HashSenha` do Ivanildo na aba
+  `Usuarios` da planilha; aí a tela volta a oferecer o primeiro acesso.
 
 ## O sistema
 
@@ -175,38 +203,51 @@ operadores (vale salvar nos favoritos do celular de cada um).
   > existente → Versão: Nova versão → Implantar**. Editar a implantação
   > existente mantém a **mesma URL `/exec`**; criar uma "Nova implantação"
   > gera URL nova e aí é preciso trocar o `APPS_SCRIPT_URL` no `index.html`.
+  > **Atenção na atualização que traz o login:** suba o `index.html` novo e o
+  > `Codigo.gs` novo (nova versão da implantação) juntos — tela nova com
+  > backend antigo (ou o contrário) não conversa. Depois de atualizar, o
+  > primeiro acesso pede para o Ivanildo criar a senha de gestor.
 
 ## Primeiro uso
 
-1. Abra o link do GitHub Pages, vá em **Mais → Cadastros** e cadastre os
-   responsáveis (quem retira material e quem lança no sistema).
-2. Cada operador seleciona o próprio nome em **"Quem lança"** no topo — o
-   navegador lembra a escolha naquele aparelho.
+1. Abra o link do GitHub Pages: no **primeiro acesso**, o Ivanildo cria a
+   senha de gestor e entra.
+2. Em **Mais → Cadastros → Usuários e senhas**, crie a senha do Anthony
+   (Separador) e de quem for só observar (Observador). Confira também os
+   responsáveis cadastrados (quem retira material).
 3. Faça o levantamento: lance **Entrada** com a quantidade contada de cada item
    (o catálogo já tem os itens e valores unitários; saldo começa zerado).
    Se informar preço unitário na entrada, ele atualiza o catálogo.
-4. Abra as OSs em **OSs → + Abrir nova OS** e lance as saídas por código de OS.
+4. Abra as OSs em **OSs → + Abrir nova OS** (ou **Lançar OS** com requisição)
+   e lance as saídas por código de OS.
 
 ## Segurança — leia antes de divulgar o link
 
-- **Quem tiver o link acessa.** Não há senha: a página do GitHub Pages é pública
-  e a API roda como a conta proprietária (`kapplancontrole@gmail.com`), aceitando
-  qualquer chamada com a URL `/exec`. Trate os links como chave: passe só para os
-  operadores e não publique em lugar aberto. (O repositório sendo público, a URL
-  da API fica visível no `index.html` — se isso incomodar, torne o repositório
-  privado; o Pages continua funcionando nos planos que permitem.)
-- **Operador se identifica selecionando o nome**, sem login. A auditoria
-  (quem lançou, quem retirou, quem fechou/reabriu, motivo do estorno) vale pela
-  seleção feita na tela — é controle de confiança da equipe, não autenticação.
-- Se o link vazar, gere uma nova implantação (nova URL `/exec`), atualize o
-  `APPS_SCRIPT_URL` no `index.html`, faça push e arquive a implantação antiga em
+- **O link sozinho não entra mais:** a página pede nome e senha, e a API
+  recusa qualquer ação sem sessão válida e sem perfil autorizado. Mesmo
+  assim, trate os links com cuidado e passe só para a equipe.
+- **Senhas** ficam guardadas só como hash SHA-256 com salt único por usuário
+  (aba `Usuarios`); a sessão é um token aleatório de 12 h e no servidor fica
+  só o hash dele (aba `Sessoes`). A auditoria (quem lançou, quem separou,
+  quem fechou/reabriu, motivo do estorno) vale pelo usuário logado.
+- Limite honesto: quem tem acesso de edição à **planilha** (conta
+  `kapplancontrole@gmail.com`) enxerga e altera tudo por fora do sistema —
+  proteja essa conta com senha forte e verificação em duas etapas.
+- Se desconfiar de vazamento, o gestor troca as senhas em **Mais → Cadastros →
+  Usuários e senhas** (sessões antigas vencem em até 12 h) e, se preciso,
+  gera uma nova implantação (nova URL `/exec`), atualiza o `APPS_SCRIPT_URL`
+  no `index.html`, faz push e arquiva a implantação antiga em
   **Implantar → Gerenciar implantações**.
 - A planilha continua sendo a fonte da verdade: dá para conferir tudo nela,
   e o histórico de versões do Google Drive protege contra edição acidental.
 
 ## Como testar
 
-1. Cadastre um responsável e selecione-o em "Quem lança".
+1. No primeiro acesso, crie a senha do gestor; em **Mais → Cadastros →
+   Usuários e senhas**, crie as senhas do separador e de um observador.
+   Entre como observador e confira que só aparecem estoque e OSs (sem
+   valores) e que o PDF da OS finalizada abre; entre como separador e
+   confira que não há Lançar OS, recebimento, histórico nem cadastros.
 2. Entrada de um item (ex.: 10 un) → o saldo na tela inicial sobe e a aba
    `Movimentacoes` ganha a linha; `SaldoAtual` na aba `Materiais` acompanha.
 3. Abra uma OS de teste e lance uma saída → consumo e custo total aparecem na OS.

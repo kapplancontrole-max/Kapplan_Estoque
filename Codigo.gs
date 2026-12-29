@@ -5,8 +5,9 @@
  * (https://kapplancontrole-max.github.io/Kapplan_Estoque/) e chama este
  * script como API JSON via doPost. O banco de dados é a própria planilha
  * "Kapplan — Controle de Estoque" (abas Materiais, OSs, Responsaveis e
- * Movimentacoes). Vários operadores usam o mesmo link; as escritas usam
- * LockService para não colidirem quando dois lançam ao mesmo tempo.
+ * Movimentacoes). Vários operadores usam o mesmo link, cada um com login
+ * (nome + senha) e perfil de acesso conferido no servidor em cada ação;
+ * as escritas usam LockService para não colidirem.
  *
  * doGet continua servindo a Pagina.html como alternativa (a mesma tela,
  * direto pelo link do Apps Script), mas o uso normal é pelo GitHub Pages.
@@ -27,7 +28,28 @@ var HEADERS = {
   OrdensCompra: ['ID', 'CodigoOS', 'RequisicaoID', 'Status', 'DataCriacao', 'ValorEstimado',
     'UltimoRecebimentoPor', 'DataUltimoRecebimento'],
   ItensOrdemCompra: ['ID', 'OrdemID', 'CodigoOS', 'CodigoMaterial', 'Descricao',
-    'QuantidadeFaltante', 'QuantidadeRecebida', 'PrecoUnitarioEstimado', 'ValorEstimado']
+    'QuantidadeFaltante', 'QuantidadeRecebida', 'PrecoUnitarioEstimado', 'ValorEstimado'],
+  // Login e perfis (criadas sozinhas; senha só como hash + salt, nunca texto puro)
+  Usuarios: ['Codigo', 'Nome', 'Perfil', 'Salt', 'HashSenha', 'Ativo', 'CriadoEm', 'AtualizadoEm'],
+  Sessoes: ['TokenHash', 'CodigoUsuario', 'Nome', 'Perfil', 'CriadaEm', 'ExpiraEm']
+};
+
+var PERFIS = ['Gestor', 'Separador', 'Observador'];
+var SESSAO_HORAS = 12;
+// Quem pode fazer o quê — conferido aqui no servidor, não só escondendo botão.
+var PERMISSOES = {
+  estado:            ['Gestor', 'Separador', 'Observador'],
+  lancamento:        ['Gestor', 'Separador'],
+  estorno:           ['Gestor'],
+  abrirOS:           ['Gestor'],
+  fecharOS:          ['Gestor'],
+  reabrirOS:         ['Gestor'],
+  salvarMaterial:    ['Gestor'],
+  salvarResponsavel: ['Gestor'],
+  salvarUsuario:     ['Gestor'],
+  lancarOS:          ['Gestor'],
+  separarOS:         ['Gestor', 'Separador'],
+  receberOrdem:      ['Gestor']
 };
 
 function doGet() {
@@ -59,8 +81,25 @@ function doPost(e) {
     var dados = corpo.dados || {};
     var resultado;
 
+    // Ações públicas (antes do login): só status do primeiro acesso,
+    // criar a senha do gestor no primeiro acesso e entrar.
+    if (acao === 'statusAcesso') return jsonResponse_({ ok: true, dados: accessStatus_() });
+    if (acao === 'primeiroAcesso') return jsonResponse_(firstAccess_(dados));
+    if (acao === 'login') return jsonResponse_(login_(dados));
+
+    // Todo o resto exige sessão válida e perfil autorizado para a ação.
+    var sessao = requireSession_(corpo.token || dados.token);
+    if (acao === 'logout') return jsonResponse_(logout_(corpo.token || dados.token));
+    var permitidos = PERMISSOES[acao];
+    if (!permitidos) throw new Error('Ação desconhecida: "' + acao + '".');
+    if (permitidos.indexOf(sessao.perfil) < 0) {
+      throw new Error('Seu perfil (' + sessao.perfil + ') não tem permissão para esta ação.');
+    }
+    // "Quem lançou" é quem está logado — o que a tela mandar é ignorado.
+    dados.operator = sessao.nome;
+
     switch (acao) {
-      case 'estado':           resultado = getState(); break;
+      case 'estado':           resultado = getState(sessao); break;
       case 'lancamento':       resultado = createMovement(dados); break;
       case 'estorno':          resultado = reverseMovement(dados); break;
       case 'abrirOS':          resultado = createWorkOrder(dados); break;
@@ -68,18 +107,21 @@ function doPost(e) {
       case 'reabrirOS':        resultado = reopenWorkOrder(dados); break;
       case 'salvarMaterial':   resultado = saveMaterial(dados); break;
       case 'salvarResponsavel': resultado = savePerson(dados); break;
+      case 'salvarUsuario':    resultado = saveUser_(dados); break;
       case 'lancarOS':         resultado = createWorkOrderWithRequisition(dados); break;
       case 'separarOS':        resultado = separateRequisition(dados); break;
       case 'receberOrdem':     resultado = receivePurchaseOrder(dados); break;
-      default:
-        throw new Error('Ação desconhecida: "' + acao + '".');
     }
 
     // Funções de escrita já devolvem {ok, message}; as de leitura vão em "dados".
     if (resultado && resultado.ok === true) return jsonResponse_(resultado);
     return jsonResponse_({ ok: true, dados: resultado });
   } catch (err) {
-    return jsonResponse_({ ok: false, erro: err && err.message ? err.message : String(err) });
+    return jsonResponse_({
+      ok: false,
+      erro: err && err.message ? err.message : String(err),
+      codigo: err && err.codigo ? err.codigo : ''
+    });
   }
 }
 
@@ -87,6 +129,249 @@ function jsonResponse_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+
+/* ---------------- login, senhas e sessões ----------------
+ *
+ * Perfis: Gestor (tudo), Separador (entrada/saída/devolução, separar OS,
+ * consultar estoque/OSs/compras) e Observador (só visualizar estoque e
+ * OSs pendentes/finalizadas e gerar o PDF da OS finalizada na tela).
+ * A senha nunca é guardada em texto puro: fica o hash SHA-256 com salt
+ * único por usuário (aba Usuarios). A sessão é um token aleatório que o
+ * front guarda no aparelho; no servidor fica só o hash dele (aba Sessoes),
+ * com validade de SESSAO_HORAS.
+ */
+
+function sha256Hex_(texto) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, texto, Utilities.Charset.UTF_8);
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+    hex += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return hex;
+}
+
+function hashSenha_(salt, senha) {
+  // Algumas voltas de hash para encarecer tentativa de força bruta.
+  var h = salt + '|' + senha;
+  for (var i = 0; i < 1000; i++) h = sha256Hex_(h + '|' + salt);
+  return h;
+}
+
+function nomeChave_(nome) {
+  return str_(nome).toLowerCase();
+}
+
+/**
+ * Garante um usuário para cada responsável ativo (Ivanildo = Gestor,
+ * Anthony = Separador, demais = Observador), sem senha — usuário sem
+ * senha definida não entra, até o gestor criar a senha dele.
+ */
+function ensureUsers_() {
+  var usuarios = rows_('Usuarios');
+  var porNome = {};
+  usuarios.forEach(function (u) { porNome[nomeChave_(u.Nome)] = u; });
+  var sh = sheet_('Usuarios');
+  rows_('Responsaveis').forEach(function (p) {
+    var nome = str_(p.Nome);
+    var ativo = str_(p.Ativo).toUpperCase();
+    if (!nome || ativo === 'FALSE' || ativo === 'NAO' || ativo === 'NÃO' || ativo === '0') return;
+    if (porNome[nomeChave_(nome)]) return;
+    var perfil = nomeChave_(nome) === 'ivanildo' ? 'Gestor'
+      : nomeChave_(nome) === 'anthony' ? 'Separador' : 'Observador';
+    sh.appendRow([newId_('USR'), nome, perfil, '', '', true, new Date(), new Date()]);
+    porNome[nomeChave_(nome)] = { Nome: nome, Perfil: perfil };
+  });
+  if (!porNome['ivanildo']) {
+    sh.appendRow([newId_('USR'), 'Ivanildo', 'Gestor', '', '', true, new Date(), new Date()]);
+  }
+  return rows_('Usuarios');
+}
+
+function findUserByName_(nome) {
+  var found = null;
+  ensureUsers_().forEach(function (u) {
+    if (nomeChave_(u.Nome) === nomeChave_(nome)) found = u;
+  });
+  return found;
+}
+
+function userActive_(u) {
+  var a = str_(u.Ativo).toUpperCase();
+  return a !== 'FALSE' && a !== 'NAO' && a !== 'NÃO' && a !== '0';
+}
+
+function gestorComSenha_() {
+  var achou = false;
+  ensureUsers_().forEach(function (u) {
+    if (str_(u.Perfil) === 'Gestor' && str_(u.HashSenha) && userActive_(u)) achou = true;
+  });
+  return achou;
+}
+
+/** Público: a tela de login precisa saber se ainda é o primeiro acesso. */
+function accessStatus_() {
+  return { primeiroAcesso: !gestorComSenha_() };
+}
+
+function setPassword_(usuario, senha) {
+  if (!senha || String(senha).length < 6) {
+    throw new Error('A senha precisa ter pelo menos 6 caracteres.');
+  }
+  var salt = Utilities.getUuid();
+  var sh = sheet_('Usuarios');
+  sh.getRange(usuario._row, 4, 1, 2).setValues([[salt, hashSenha_(salt, String(senha))]]);
+  sh.getRange(usuario._row, 8).setValue(new Date());
+}
+
+function createSession_(usuario) {
+  var token = Utilities.getUuid() + '.' + Utilities.getUuid();
+  var agora = new Date();
+  var expira = new Date(agora.getTime() + SESSAO_HORAS * 60 * 60 * 1000);
+  sheet_('Sessoes').appendRow([
+    sha256Hex_(token), str_(usuario.Codigo), str_(usuario.Nome),
+    str_(usuario.Perfil), agora, expira
+  ]);
+  return {
+    ok: true, token: token, expiraEm: expira.toISOString(),
+    usuario: { nome: str_(usuario.Nome), perfil: str_(usuario.Perfil) }
+  };
+}
+
+/**
+ * Primeiro acesso: enquanto nenhum gestor tiver senha, o gestor cria a
+ * dele por aqui. Depois que a senha existe, esta porta fecha para sempre.
+ */
+function firstAccess_(dados) {
+  return withLock_(function () {
+    if (gestorComSenha_()) {
+      throw new Error('O primeiro acesso já foi feito. Entre com nome e senha.');
+    }
+    var nome = str_(dados.name) || 'Ivanildo';
+    var usuario = findUserByName_(nome);
+    if (!usuario || str_(usuario.Perfil) !== 'Gestor') {
+      throw new Error('No primeiro acesso, quem cria a senha é o gestor (Ivanildo).');
+    }
+    setPassword_(usuario, dados.password);
+    return createSession_(usuario);
+  });
+}
+
+function login_(dados) {
+  return withLock_(function () {
+    var nome = str_(dados.name);
+    var senha = dados.password == null ? '' : String(dados.password);
+    if (!nome || !senha) throw new Error('Informe nome e senha.');
+    var usuario = findUserByName_(nome);
+    if (!usuario || !userActive_(usuario)) throw new Error('Usuário não encontrado ou desativado.');
+    if (!str_(usuario.HashSenha)) {
+      throw new Error('Este usuário ainda não tem senha. Peça ao gestor para criar a sua senha em Mais > Cadastros.');
+    }
+    if (hashSenha_(str_(usuario.Salt), senha) !== str_(usuario.HashSenha)) {
+      throw new Error('Senha incorreta.');
+    }
+    return createSession_(usuario);
+  });
+}
+
+function sessionError_() {
+  var err = new Error('Sessão expirada ou inválida. Entre de novo com nome e senha.');
+  err.codigo = 'SESSAO';
+  return err;
+}
+
+/** Valida o token e devolve {nome, perfil}; apaga sessões vencidas. */
+function requireSession_(token) {
+  token = str_(token);
+  if (!token) throw sessionError_();
+  var hash = sha256Hex_(token);
+  var agora = new Date();
+  var sh = sheet_('Sessoes');
+  var sessoes = rows_('Sessoes');
+  var achada = null;
+  // limpa vencidas de trás para frente para não bagunçar os números das linhas
+  for (var i = sessoes.length - 1; i >= 0; i--) {
+    var expira = sessoes[i].ExpiraEm instanceof Date
+      ? sessoes[i].ExpiraEm : new Date(sessoes[i].ExpiraEm);
+    if (isNaN(expira.getTime()) || expira <= agora) {
+      sh.deleteRow(sessoes[i]._row);
+    } else if (str_(sessoes[i].TokenHash) === hash) {
+      achada = sessoes[i];
+    }
+  }
+  if (!achada) throw sessionError_();
+  // perfil vale o atual do usuário, não o da época do login
+  var usuario = findUserByName_(achada.Nome);
+  if (!usuario || !userActive_(usuario)) throw sessionError_();
+  return { nome: str_(usuario.Nome), perfil: str_(usuario.Perfil) };
+}
+
+function logout_(token) {
+  return withLock_(function () {
+    var hash = sha256Hex_(str_(token));
+    var sh = sheet_('Sessoes');
+    var sessoes = rows_('Sessoes');
+    for (var i = sessoes.length - 1; i >= 0; i--) {
+      if (str_(sessoes[i].TokenHash) === hash) sh.deleteRow(sessoes[i]._row);
+    }
+    return { ok: true, message: 'Sessão encerrada.' };
+  });
+}
+
+/**
+ * Gestor cria usuário, define perfil e cria/reseta senha.
+ * payload: { code (opcional), name, role, password (opcional no reset), active }
+ */
+function saveUser_(payload) {
+  return withLock_(function () {
+    var nome = str_(payload.name);
+    var perfil = str_(payload.role);
+    if (!nome) throw new Error('Informe o nome do usuário.');
+    if (PERFIS.indexOf(perfil) < 0) throw new Error('Perfil inválido. Use Gestor, Separador ou Observador.');
+    var usuarios = ensureUsers_();
+    var existente = null;
+    usuarios.forEach(function (u) {
+      if ((payload.code && str_(u.Codigo) === str_(payload.code)) ||
+          nomeChave_(u.Nome) === nomeChave_(nome)) existente = u;
+    });
+    var ativo = payload.active === false ? false : true;
+    var sh = sheet_('Usuarios');
+    var usuario;
+    if (existente) {
+      // não deixar o sistema sem nenhum gestor ativo com senha
+      if (str_(existente.Perfil) === 'Gestor' && (perfil !== 'Gestor' || !ativo)) {
+        var outrosGestores = usuarios.some(function (u) {
+          return str_(u.Codigo) !== str_(existente.Codigo) &&
+            str_(u.Perfil) === 'Gestor' && str_(u.HashSenha) && userActive_(u);
+        });
+        if (!outrosGestores) throw new Error('Não dá para tirar o único gestor do sistema.');
+      }
+      sh.getRange(existente._row, 2, 1, 2).setValues([[nome, perfil]]);
+      sh.getRange(existente._row, 6).setValue(ativo);
+      sh.getRange(existente._row, 8).setValue(new Date());
+      usuario = existente;
+      usuario.Nome = nome; usuario.Perfil = perfil;
+    } else {
+      var codigo = newId_('USR');
+      sh.appendRow([codigo, nome, perfil, '', '', ativo, new Date(), new Date()]);
+      usuario = findUserByName_(nome);
+    }
+    if (payload.password) setPassword_(usuario, payload.password);
+    // usuário também entra como responsável (para poder ser "responsável" nos lançamentos)
+    var jaResponsavel = rows_('Responsaveis').some(function (p) {
+      return nomeChave_(p.Nome) === nomeChave_(nome);
+    });
+    if (!jaResponsavel) {
+      sheet_('Responsaveis').appendRow([newId_('RESP'), nome, perfil, true]);
+    }
+    return {
+      ok: true,
+      message: 'Usuário ' + nome + ' salvo como ' + perfil +
+        (payload.password ? ' (senha definida).' : '.')
+    };
+  });
 }
 
 /* ---------------- infra ---------------- */
@@ -222,7 +507,7 @@ function recalcBalances_() {
 
 /* ---------------- estado para a tela ---------------- */
 
-function getState() {
+function getState(sessao) {
   var materialsRaw = rows_('Materiais');
   var ossRaw = rows_('OSs');
   var peopleRaw = rows_('Responsaveis');
@@ -332,10 +617,60 @@ function getState() {
   }).reverse();
 
   var reqData = requisitionsAndOrders_(matByCode, balances);
-  return {
+  var perfil = sessao ? sessao.perfil : 'Gestor';
+  var estado = {
+    usuario: sessao ? { nome: sessao.nome, perfil: sessao.perfil } : null,
     materials: materials, workOrders: workOrders, people: people, movements: movements,
-    requisitions: reqData.requisitions, purchaseOrders: reqData.purchaseOrders
+    requisitions: reqData.requisitions, purchaseOrders: reqData.purchaseOrders,
+    users: []
   };
+  if (perfil === 'Gestor') {
+    // só o gestor vê a lista de usuários — e mesmo assim sem salt/hash
+    estado.users = ensureUsers_().map(function (u) {
+      return {
+        code: str_(u.Codigo), name: str_(u.Nome), role: str_(u.Perfil),
+        active: userActive_(u), hasPassword: !!str_(u.HashSenha)
+      };
+    }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  } else if (perfil === 'Separador') {
+    // consulta estoque/OSs/compras; histórico/estorno e cadastros são do gestor
+    estado.movements = [];
+  } else { // Observador: só estoque e OSs pendentes/finalizadas, sem valores
+    estado.materials = materials.map(function (m) {
+      return {
+        code: m.code, description: m.description, unit: m.unit, unitPrice: 0,
+        minStock: 0, balance: m.balance, photoUrl: m.photoUrl, location: m.location
+      };
+    });
+    estado.workOrders = workOrders.map(function (o) {
+      return {
+        code: o.code, client: o.client, status: o.status, openedAt: o.openedAt,
+        closedAt: o.closedAt, closedBy: o.closedBy, reopenings: '',
+        items: o.items.map(function (i) {
+          return { code: i.code, description: i.description, unit: i.unit,
+                   quantity: i.quantity, unitPrice: 0, subtotal: 0 };
+        }),
+        total: 0
+      };
+    });
+    estado.requisitions = reqData.requisitions.map(function (r) {
+      return {
+        id: r.id, workOrderCode: r.workOrderCode, status: r.status,
+        createdBy: r.createdBy, createdAt: r.createdAt,
+        separatedBy: r.separatedBy, separatedAt: r.separatedAt,
+        items: r.items.map(function (i) {
+          return { code: i.code, description: i.description, unit: i.unit,
+                   location: i.location, photoUrl: i.photoUrl, unitPrice: 0,
+                   balance: i.balance, asked: i.asked,
+                   separated: i.separated, missing: i.missing };
+        })
+      };
+    });
+    estado.people = [];
+    estado.movements = [];
+    estado.purchaseOrders = [];
+  }
+  return estado;
 }
 
 /* ---------------- validações ---------------- */
@@ -393,7 +728,7 @@ function createMovement(payload) {
     var responsible = str_(payload.responsible);
     if (!materialCode) throw new Error('Selecione o material.');
     if (!(quantity > 0)) throw new Error('Informe uma quantidade maior que zero.');
-    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (!operator) throw new Error('Entre com seu usuário para lançar.');
     if (!responsible) throw new Error('Informe o responsável.');
 
     var material = findMaterial_(materialCode);
@@ -444,7 +779,7 @@ function reverseMovement(payload) {
     var quantity = num_(payload.quantity);
     var operator = str_(payload.operator);
     var reason = str_(payload.reason);
-    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (!operator) throw new Error('Entre com seu usuário para lançar.');
     if (!reason) throw new Error('O motivo do estorno é obrigatório.');
     if (!(quantity > 0)) throw new Error('Informe a quantidade a estornar.');
 
@@ -511,7 +846,7 @@ function closeWorkOrder(payload) {
   return withLock_(function () {
     var code = str_(payload.code);
     var operator = str_(payload.operator);
-    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (!operator) throw new Error('Entre com seu usuário para lançar.');
     var os = findWorkOrder_(code);
     if (!os) throw new Error('OS não encontrada.');
     if (str_(os.Status).toLowerCase() === 'fechada') throw new Error('Esta OS já está fechada.');
@@ -528,7 +863,7 @@ function reopenWorkOrder(payload) {
     var code = str_(payload.code);
     var operator = str_(payload.operator);
     var reason = str_(payload.reason);
-    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (!operator) throw new Error('Entre com seu usuário para lançar.');
     if (!reason) throw new Error('Informe o motivo da reabertura.');
     var os = findWorkOrder_(code);
     if (!os) throw new Error('OS não encontrada.');
@@ -635,7 +970,7 @@ function createWorkOrderWithRequisition(payload) {
     var client = str_(payload.client);
     var operator = str_(payload.operator);
     if (!code) throw new Error('Informe o código da OS.');
-    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (!operator) throw new Error('Entre com seu usuário para lançar.');
     if (findWorkOrder_(code)) throw new Error('Já existe uma OS com o código ' + code + '.');
     var items = normalizeItems_(payload.items, 'quantity');
 
@@ -669,7 +1004,7 @@ function findRequisition_(reqId, workOrderCode) {
 function separateRequisition(payload) {
   return withLock_(function () {
     var operator = str_(payload.operator);
-    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (!operator) throw new Error('Entre com seu usuário para lançar.');
     var req = findRequisition_(str_(payload.requisitionId), str_(payload.workOrderCode));
     if (!req) throw new Error('Requisição pendente não encontrada para esta OS.');
     if (str_(req.Status) !== 'Pendente de verificação') {
@@ -769,7 +1104,7 @@ function separateRequisition(payload) {
 function receivePurchaseOrder(payload) {
   return withLock_(function () {
     var operator = str_(payload.operator);
-    if (!operator) throw new Error('Selecione quem está lançando (operador) no topo da tela.');
+    if (!operator) throw new Error('Entre com seu usuário para lançar.');
     var orderId = str_(payload.orderId);
     var order = null;
     rows_('OrdensCompra').forEach(function (o) {
