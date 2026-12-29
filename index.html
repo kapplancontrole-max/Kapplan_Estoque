@@ -135,6 +135,7 @@
     <div class="acoes2" id="acoes2">
       <button class="acao" id="btnLancarOS" onclick="abrirLancarOS()">Lançar OS<span class="n">com requisição de materiais</span></button>
       <button class="acao" id="btnCompras" onclick="mostrar('compras')">Compras<span class="n" id="comprasPendentes"></span></button>
+      <button class="acao" id="btnInventario" style="grid-column:1/-1" onclick="abrirInventario()">Inventário<span class="n" id="inventarioResumo">contagem física do estoque</span></button>
     </div>
     <input class="busca" id="buscaSaldo" type="search" placeholder="Buscar material ou local…" oninput="renderSaldo()">
     <div id="listaSaldo"></div>
@@ -215,6 +216,27 @@
   <section id="view-ordemDetalhe" class="oculto">
     <button class="voltar" onclick="mostrar('compras')">‹ Voltar</button>
     <div id="ordemConteudo"></div>
+  </section>
+
+  <!-- INVENTÁRIO -->
+  <section id="view-inventario" class="oculto">
+    <button class="voltar" onclick="mostrar('inicio')">‹ Voltar</button>
+    <h2 id="tituloInventario">Inventário — contagem física</h2>
+    <p id="introInventario" style="color:var(--cinza);margin:0">Conte item a item e salve aos poucos: salvar <b>não ajusta nada</b>.
+    Só quando o gestor finalizar é que as diferenças viram ajuste no estoque.</p>
+    <div id="inventarioStatus" style="margin-top:10px"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+      <button class="secundario" onclick="gerarCsvInventario()">Gerar CSV</button>
+      <button class="secundario" onclick="gerarPdfInventario()">Gerar PDF</button>
+    </div>
+    <div id="totalInventario" style="color:var(--cinza);margin-top:10px"></div>
+    <input class="busca" id="buscaInventario" type="search" placeholder="Buscar material, código ou local…"
+      oninput="renderListaInventario()" style="margin-top:12px">
+    <div id="listaInventario"></div>
+    <button class="principal" id="btnSalvarContagem" onclick="salvarContagem()">Salvar contagem</button>
+    <div id="resumoInventario"></div>
+    <div id="acoesInventario"></div>
+    <div id="relatorioInventario"></div>
   </section>
 
   <!-- MAIS -->
@@ -318,7 +340,8 @@ function apiConfigurada(){
     CONFIG.APPS_SCRIPT_URL.indexOf('https://') === 0;
 }
 
-var state = { materials: [], workOrders: [], people: [], movements: [], requisitions: [], purchaseOrders: [], users: [] };
+var state = { materials: [], workOrders: [], people: [], movements: [], requisitions: [], purchaseOrders: [], users: [], inventory: null, lastInventory: null };
+var contagemDigitada = {}; // codigo -> texto digitado e ainda não salvo
 var sessao = null;        // {token, expiraEm, usuario:{nome, perfil}}
 var primeiroAcesso = false;
 var ordemAtual = '';
@@ -513,7 +536,7 @@ function encerrarSessaoLocal(){
   document.getElementById('blocoUsuario').classList.add('oculto');
 }
 function mostrarLogin(){
-  ['inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','mais','historico','cadastros']
+  ['inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','inventario','mais','historico','cadastros']
     .forEach(function(v){ document.getElementById('view-' + v).classList.add('oculto'); });
   document.getElementById('view-login').classList.remove('oculto');
   chamar('statusAcesso', {}, function(res){
@@ -568,6 +591,7 @@ function aplicarPerfil(){
   document.getElementById('btnSaida').classList.toggle('oculto', obs);
   document.getElementById('btnLancarOS').classList.toggle('oculto', !ehGestor());
   document.getElementById('btnCompras').classList.toggle('oculto', obs);
+  document.getElementById('btnInventario').classList.toggle('oculto', obs);
   document.getElementById('acoes2').classList.toggle('oculto', obs);
   document.getElementById('btnNovaOS').classList.toggle('oculto', !ehGestor());
   document.getElementById('novaOS').classList.add('oculto');
@@ -578,12 +602,13 @@ function aplicarPerfil(){
 }
 
 function mostrar(view){
-  ['login','inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','mais','historico','cadastros'].forEach(function(v){
+  ['login','inicio','lancamento','oss','osDetalhe','lancarOS','separacao','compras','ordemDetalhe','inventario','mais','historico','cadastros'].forEach(function(v){
     document.getElementById('view-' + v).classList.toggle('oculto', v !== view);
   });
   ['inicio','oss','mais'].forEach(function(v){
     var ativo = v === view || (v === 'oss' && (view === 'osDetalhe' || view === 'separacao')) ||
-      (v === 'mais' && (view === 'historico' || view === 'cadastros' || view === 'lancamento'));
+      (v === 'mais' && (view === 'historico' || view === 'cadastros' || view === 'lancamento')) ||
+      (v === 'inicio' && view === 'inventario');
     document.getElementById('nav-' + v).classList.toggle('ativo', ativo);
   });
   window.scrollTo(0, 0);
@@ -608,6 +633,12 @@ function renderTudo(){
   renderCadastros();
   renderUsuarios();
   renderCompras();
+  renderInventario();
+  var invAberto = state.inventory;
+  document.getElementById('inventarioResumo').textContent = invAberto
+    ? 'em andamento · ' + invAberto.items.filter(function(i){ return i.counted !== null; }).length +
+      ' de ' + state.materials.length + ' contados'
+    : 'contagem física do estoque';
   var pendCompras = (state.purchaseOrders || []).filter(function(o){ return o.status !== 'Recebida'; }).length;
   document.getElementById('comprasPendentes').textContent =
     pendCompras ? pendCompras + ' aguardando' : '';
@@ -1243,6 +1274,282 @@ function enviarRecebimento(){
   chamar('receberOrdem', {orderId: ordemAtual, operator: operador(), items: itens}, function(res){
     toast(res.message);
     chamar('estado', {}, function(s){ state = s; renderTudo(); abrirOrdem(ordemAtual); });
+  });
+}
+
+/* ---------- inventário (contagem física) ---------- */
+function contagemSalva(codigo){
+  var inv = state.inventory;
+  if (!inv) return null;
+  var achado = null;
+  (inv.items || []).forEach(function(i){ if (String(i.code) === String(codigo)) achado = i; });
+  return achado && achado.counted !== null ? achado : null;
+}
+function valorContado(m){
+  // o que vale na tela: digitado agora, senão o já salvo no servidor
+  if (Object.prototype.hasOwnProperty.call(contagemDigitada, m.code)){
+    var txt = String(contagemDigitada[m.code]).trim();
+    return txt === '' ? null : Number(txt.replace(',', '.'));
+  }
+  var salvo = contagemSalva(m.code);
+  return salvo ? salvo.counted : null;
+}
+function abrirInventario(){
+  contagemDigitada = {};
+  document.getElementById('buscaInventario').value = '';
+  renderInventario();
+  mostrar('inventario');
+}
+function renderInventario(){
+  var statusEl = document.getElementById('inventarioStatus');
+  if (!statusEl) return;
+  document.getElementById('introInventario').innerHTML =
+    'Conte item a item e salve aos poucos: salvar <b>não ajusta nada</b>. ' +
+    'Só quando o gestor finalizar é que as diferenças viram ajuste no estoque. ' +
+    'Os botões <b>Gerar CSV</b> e <b>Gerar PDF</b> exportam a lista completa do estoque.';
+  var inv = state.inventory;
+  statusEl.innerHTML = inv
+    ? '<span class="selo pendente">Em andamento</span> <span style="color:var(--cinza)">' +
+      esc(inv.id) + ' · iniciado por ' + esc(inv.createdBy) + ' em ' + esc(inv.createdAt) + '</span>'
+    : '<span style="color:var(--cinza)">Nenhum inventário em andamento — salvar a primeira contagem começa um.</span>';
+  renderListaInventario();
+  atualizarResumoInventario();
+  var acoes = document.getElementById('acoesInventario');
+  if (!inv){
+    acoes.innerHTML = '';
+  } else if (ehGestor()){
+    acoes.innerHTML =
+      '<button class="principal perigo" id="btnFinalizarInventario" onclick="finalizarInventario()">Finalizar inventário (lança os ajustes)</button>' +
+      '<button class="secundario" id="btnCancelarInventario" onclick="cancelarInventario()">Descartar inventário sem ajustar</button>';
+  } else {
+    acoes.innerHTML = '<div class="vazio">Você conta e salva; quem finaliza e lança os ajustes é o gestor.</div>';
+  }
+  var rel = document.getElementById('relatorioInventario');
+  var ultimo = state.lastInventory;
+  if (!ultimo){ rel.innerHTML = ''; return; }
+  var ajustados = (ultimo.items || []).filter(function(i){ return i.adjustment; });
+  rel.innerHTML = '<h2>Último inventário finalizado</h2>' +
+    '<div class="det" style="color:var(--cinza)">' + esc(ultimo.id) + ' · finalizado por ' +
+    esc(ultimo.finishedBy) + ' em ' + esc(ultimo.finishedAt) + ' · ' +
+    (ultimo.items || []).length + ' item(ns) contado(s), ' + ajustados.length + ' ajuste(s)</div>' +
+    (ajustados.length
+      ? '<table style="margin-top:8px"><tr><th>Material</th><th class="num">Contado</th><th class="num">Ajuste</th></tr>' +
+        ajustados.map(function(i){
+          return '<tr><td>' + esc(i.description) + '</td><td class="num">' + qtd(i.counted) + ' ' + esc(i.unit) + '</td>' +
+            '<td class="num"><b>' + (i.adjustment > 0 ? '+' : '') + qtd(i.adjustment) + '</b></td></tr>';
+        }).join('') + '</table>'
+      : '<div class="vazio">Nenhuma divergência — o estoque bateu com a contagem.</div>');
+}
+function renderListaInventario(){
+  var el = document.getElementById('listaInventario');
+  if (!el) return;
+  var busca = normalizarTexto(document.getElementById('buscaInventario').value);
+  var lista = (state.materials || []).filter(function(m){
+    return !busca || normalizarTexto(m.description + ' ' + m.code + ' ' + m.location).indexOf(busca) >= 0;
+  });
+  var totalEl = document.getElementById('totalInventario');
+  if (totalEl) totalEl.textContent = lista.length + ' de ' + (state.materials || []).length + ' item(ns) do estoque';
+  if (!lista.length){
+    el.innerHTML = '<div class="vazio">Nenhum material com esse nome, código ou local.</div>';
+    return;
+  }
+  el.innerHTML = lista.map(function(m){
+    var salvo = contagemSalva(m.code);
+    var valor = Object.prototype.hasOwnProperty.call(contagemDigitada, m.code)
+      ? contagemDigitada[m.code]
+      : (salvo ? salvo.counted : '');
+    return '<div class="sepItem"><div class="desc" style="font-weight:600">' + esc(m.description) + '</div>' +
+      '<div class="det" style="color:var(--cinza);font-size:13px">' + esc(m.code) +
+      ' · Saldo no sistema: <b>' + qtd(m.balance) + ' ' + esc(m.unit) + '</b>' +
+      (m.location ? ' · Local: ' + esc(m.location) : '') +
+      (salvo ? ' · contado por ' + esc(salvo.countedBy) + ' em ' + esc(salvo.countedAt) : '') + '</div>' +
+      '<div class="grade"><label style="margin:0">Quantidade contada</label>' +
+      '<input class="invQtd" data-codigo="' + esc(m.code) + '" type="number" inputmode="decimal" min="0" step="any" ' +
+      'placeholder="—" value="' + esc(valor) + '" oninput="digitarContagem(this)"></div>' +
+      '<div class="det invDif" data-codigo="' + esc(m.code) + '" style="font-size:13px;margin-top:6px"></div></div>';
+  }).join('');
+  atualizarDiferencasInventario();
+}
+function digitarContagem(input){
+  contagemDigitada[input.getAttribute('data-codigo')] = input.value;
+  atualizarDiferencasInventario();
+  atualizarResumoInventario();
+}
+function textoDiferenca(m, contado){
+  if (contado === null || isNaN(contado)) return '<span style="color:var(--cinza)">Ainda não contado.</span>';
+  var dif = contado - m.balance;
+  if (dif === 0) return '<span style="color:var(--ok)"><b>Bate com o sistema.</b></span>';
+  return '<span style="color:var(--alerta)"><b>Diferença: ' + (dif > 0 ? '+' : '') + qtd(dif) + ' ' + esc(m.unit) +
+    '</b> (contado ' + qtd(contado) + ' × sistema ' + qtd(m.balance) + ')</span>';
+}
+function atualizarDiferencasInventario(){
+  Array.prototype.forEach.call(document.querySelectorAll('.invDif'), function(el){
+    var m = materialPorCodigo(el.getAttribute('data-codigo'));
+    if (m) el.innerHTML = textoDiferenca(m, valorContado(m));
+  });
+}
+function atualizarResumoInventario(){
+  var el = document.getElementById('resumoInventario');
+  if (!el) return;
+  var divergentes = [], naoContados = [], contados = 0;
+  (state.materials || []).forEach(function(m){
+    var contado = valorContado(m);
+    if (contado === null || isNaN(contado)){ naoContados.push(m); return; }
+    contados++;
+    if (contado - m.balance !== 0) divergentes.push({ m: m, contado: contado, dif: contado - m.balance });
+  });
+  el.innerHTML = '<h2>Resumo da contagem</h2>' +
+    '<div class="det" style="color:var(--cinza)">' + contados + ' de ' + (state.materials || []).length +
+    ' item(ns) contado(s) · ' + divergentes.length + ' com diferença · ' +
+    naoContados.length + ' ainda não contado(s)</div>' +
+    (divergentes.length
+      ? '<table style="margin-top:8px"><tr><th>Material</th><th class="num">Sistema</th><th class="num">Contado</th><th class="num">Diferença</th></tr>' +
+        divergentes.map(function(d){
+          return '<tr><td>' + esc(d.m.description) + '</td><td class="num">' + qtd(d.m.balance) + '</td>' +
+            '<td class="num">' + qtd(d.contado) + '</td>' +
+            '<td class="num" style="color:var(--alerta)"><b>' + (d.dif > 0 ? '+' : '') + qtd(d.dif) + ' ' + esc(d.m.unit) + '</b></td></tr>';
+        }).join('') + '</table>'
+      : (contados ? '<div class="vazio">Nenhuma diferença até aqui.</div>' : '')) +
+    (naoContados.length
+      ? '<div class="det" style="color:var(--cinza);margin-top:10px">Ainda não contados: ' +
+        naoContados.map(function(m){ return esc(m.description); }).join(' · ') + '</div>'
+      : '');
+}
+
+function materiaisInventario(){
+  return (state.materials || []).slice().sort(function(a, b){
+    return String(a.description).localeCompare(String(b.description));
+  });
+}
+function gerarCsvInventario(){
+  var mats = materiaisInventario();
+  if (!mats.length){ toast('Nenhum material no estoque para gerar o CSV.', true); return; }
+  function campo(v){
+    var t = String(v === null || v === undefined ? '' : v);
+    return /[";\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  }
+  var linhas = [['Codigo', 'Descricao', 'Unidade', 'Saldo', 'Local'].join(';')];
+  mats.forEach(function(m){
+    linhas.push([campo(m.code), campo(m.description), campo(m.unit),
+      String(m.balance).replace('.', ','), campo(m.location)].join(';'));
+  });
+  var blob = new Blob(['\ufeff' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'inventario-estoque-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  toast('CSV do estoque completo gerado (' + mats.length + ' itens).');
+}
+function gerarPdfInventario(){
+  var mats = materiaisInventario();
+  if (!mats.length){ toast('Nenhum material no estoque para gerar o PDF.', true); return; }
+  var agora = new Date().toLocaleString('pt-BR');
+  var quem = operador() ? operador() + ' (' + perfil() + ')' : '—';
+  var linhas = mats.map(function(m, idx){
+    return '<tr><td class="c">' + (idx + 1) + '</td><td>' + esc(m.code) + '</td>' +
+      '<td>' + esc(m.description) + '</td><td class="c">' + esc(m.unit) + '</td>' +
+      '<td class="n"><b>' + qtd(m.balance) + '</b></td><td>' + esc(m.location || '—') + '</td></tr>';
+  }).join('');
+  var meta = [
+    ['Gerado por', quem],
+    ['Emitido em', agora],
+    ['Total de itens', String(mats.length)]
+  ];
+  var doc = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">' +
+    '<title>Inventário — Estoque Completo</title><style>' +
+    '@page{size:A4;margin:16mm 14mm}' +
+    'body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1c2b30;margin:0;font-size:13px}' +
+    '.cab{background:#111;color:#fff;padding:16px 18px;display:flex;justify-content:space-between;align-items:center}' +
+    '.logo{font-weight:800;letter-spacing:2px;font-size:26px}.logo span{color:#3fb6c9}' +
+    '.cab .sub{font-size:12px;color:#cfd8db;margin-top:2px}' +
+    '.cab .titulo{text-align:right}.cab .titulo b{font-size:20px;display:block}' +
+    '.faixa{background:#00586e;height:6px}' +
+    '.meta{display:grid;grid-template-columns:1fr 1fr;gap:6px 28px;margin:18px 2px}' +
+    '.meta div{display:flex;justify-content:space-between;border-bottom:1px solid #e3eaec;padding:5px 0}' +
+    '.meta span{color:#6b7c82}.meta b{text-align:right}' +
+    'table{width:100%;border-collapse:collapse;margin-top:6px}' +
+    'th{background:#00586e;color:#fff;text-align:left;padding:9px 8px;font-size:12px}' +
+    'td{padding:8px;border-bottom:1px solid #d7e0e3;vertical-align:top}' +
+    'td.n,th.n{text-align:right;white-space:nowrap}td.c,th.c{text-align:center}' +
+    'tr{page-break-inside:avoid}' +
+    '.rodape{margin-top:34px;border-top:1px solid #d7e0e3;padding-top:10px;color:#6b7c82;font-size:12px;display:flex;justify-content:space-between}' +
+    '@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+    '</style></head><body>' +
+    '<div class="cab"><div><div class="logo">KAP<span>PLAN</span></div>' +
+    '<div class="sub">Controle de Estoque · kapplan.com.br</div></div>' +
+    '<div class="titulo"><b>Inventário</b><span>Estoque completo · ' + esc(agora) + '</span></div></div>' +
+    '<div class="faixa"></div>' +
+    '<div class="meta">' + meta.map(function(m){
+      return '<div><span>' + esc(m[0]) + '</span><b>' + esc(m[1]) + '</b></div>';
+    }).join('') + '</div>' +
+    '<table><thead><tr><th class="c">Item</th><th>Código</th><th>Descrição</th><th class="c">Un.</th>' +
+    '<th class="n">Saldo</th><th>Local</th></tr></thead><tbody>' + linhas + '</tbody></table>' +
+    '<div class="rodape"><span>Gerado pelo Controle de Estoque Kapplan</span><span>' + esc(agora) + '</span></div>' +
+    '</body></html>';
+  var janela = window.open('', '_blank');
+  if (!janela){ toast('O navegador bloqueou a janela do PDF. Permita pop-ups para este site e tente de novo.', true); return; }
+  janela.document.open();
+  janela.document.write(doc);
+  janela.document.close();
+  janela.focus();
+  toast('Na janela de impressão, escolha "Salvar como PDF".');
+  setTimeout(function(){ janela.print(); }, 350);
+}
+function salvarContagem(){
+  if (ehObservador()){ toast('Observador só consulta o estoque — sem contagem.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para contar.', true); return; }
+  var itens = [];
+  Object.keys(contagemDigitada).forEach(function(codigo){
+    var txt = String(contagemDigitada[codigo]).trim();
+    itens.push({ materialCode: codigo, counted: txt === '' ? null : txt.replace(',', '.') });
+  });
+  if (!itens.length){ toast('Digite a quantidade contada de pelo menos um item.', true); return; }
+  chamar('salvarContagem', { operator: operador(), items: itens }, function(res){
+    contagemDigitada = {};
+    toast(res.message);
+    chamar('estado', {}, function(s){ state = s; renderTudo(); });
+  });
+}
+function finalizarInventario(){
+  if (!ehGestor()){ toast('Só o gestor finaliza o inventário.', true); return; }
+  if (!operador()){ toast('Entre com seu usuário para finalizar.', true); return; }
+  if (Object.keys(contagemDigitada).length){
+    toast('Há contagem digitada e não salva. Salve a contagem antes de finalizar.', true);
+    return;
+  }
+  var btn = document.getElementById('btnFinalizarInventario');
+  if (btn && btn.getAttribute('data-confirmar') !== '1'){
+    btn.setAttribute('data-confirmar', '1');
+    btn.textContent = 'Confirmar finalização e lançar os ajustes';
+    toast('Confira o resumo e toque de novo para confirmar. As diferenças viram ajuste no estoque; item não contado fica como está.');
+    return;
+  }
+  if (btn){ btn.disabled = true; btn.textContent = 'Finalizando...'; }
+  chamar('finalizarInventario',
+    { operator: operador(), inventoryId: state.inventory ? state.inventory.id : '' },
+    function(res){
+      toast(res.message);
+      chamar('estado', {}, function(s){ state = s; renderTudo(); });
+    });
+}
+function cancelarInventario(){
+  if (!ehGestor()){ toast('Só o gestor descarta o inventário.', true); return; }
+  var btn = document.getElementById('btnCancelarInventario');
+  if (btn && btn.getAttribute('data-confirmar') !== '1'){
+    btn.setAttribute('data-confirmar', '1');
+    btn.textContent = 'Confirmar descarte (nenhum saldo muda)';
+    toast('Toque de novo para descartar a contagem em andamento.');
+    return;
+  }
+  if (btn){ btn.disabled = true; btn.textContent = 'Descartando...'; }
+  chamar('cancelarInventario', { operator: operador() }, function(res){
+    contagemDigitada = {};
+    toast(res.message);
+    chamar('estado', {}, function(s){ state = s; renderTudo(); });
   });
 }
 

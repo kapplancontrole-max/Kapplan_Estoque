@@ -31,6 +31,10 @@ var HEADERS = {
     'QuantidadeFaltante', 'QuantidadeRecebida', 'PrecoUnitarioEstimado', 'ValorEstimado'],
   // Login e perfis (criadas sozinhas; senha só como hash + salt, nunca texto puro)
   Usuarios: ['Codigo', 'Nome', 'Perfil', 'Salt', 'HashSenha', 'Ativo', 'CriadoEm', 'AtualizadoEm'],
+  // Inventário / contagem física (criadas sozinhas se faltarem)
+  Inventarios: ['ID', 'Status', 'CriadoPor', 'DataCriacao', 'FinalizadoPor', 'DataFinalizacao'],
+  ItensInventario: ['ID', 'InventarioID', 'CodigoMaterial', 'Descricao', 'SaldoSistema',
+    'QuantidadeContada', 'ContadoPor', 'DataContagem', 'Ajuste', 'MovimentacaoID'],
   Sessoes: ['TokenHash', 'CodigoUsuario', 'Nome', 'Perfil', 'CriadaEm', 'ExpiraEm']
 };
 
@@ -49,7 +53,10 @@ var PERMISSOES = {
   salvarUsuario:     ['Gestor'],
   lancarOS:          ['Gestor'],
   separarOS:         ['Gestor', 'Separador'],
-  receberOrdem:      ['Gestor']
+  receberOrdem:      ['Gestor'],
+  salvarContagem:    ['Gestor', 'Separador'],
+  finalizarInventario: ['Gestor'],
+  cancelarInventario:  ['Gestor']
 };
 
 function doGet() {
@@ -111,6 +118,9 @@ function doPost(e) {
       case 'lancarOS':         resultado = createWorkOrderWithRequisition(dados); break;
       case 'separarOS':        resultado = separateRequisition(dados); break;
       case 'receberOrdem':     resultado = receivePurchaseOrder(dados); break;
+      case 'salvarContagem':   resultado = saveInventoryCount(dados); break;
+      case 'finalizarInventario': resultado = finishInventory(dados); break;
+      case 'cancelarInventario':  resultado = cancelInventory(dados); break;
     }
 
     // Funções de escrita já devolvem {ok, message}; as de leitura vão em "dados".
@@ -136,7 +146,8 @@ function jsonResponse_(obj) {
  *
  * Perfis: Gestor (tudo), Separador (entrada/saída/devolução, separar OS,
  * consultar estoque/OSs/compras) e Observador (só visualizar estoque e
- * OSs pendentes/finalizadas e gerar o PDF da OS finalizada na tela).
+ * OSs pendentes/finalizadas e gerar o PDF da OS finalizada na tela;
+ * sem acesso ao inventário). Gestor inclui Ivanildo e o supervisor.
  * A senha nunca é guardada em texto puro: fica o hash SHA-256 com salt
  * único por usuário (aba Usuarios). A sessão é um token aleatório que o
  * front guarda no aparelho; no servidor fica só o hash dele (aba Sessoes),
@@ -618,10 +629,14 @@ function getState(sessao) {
 
   var reqData = requisitionsAndOrders_(matByCode, balances);
   var perfil = sessao ? sessao.perfil : 'Gestor';
+  var invData = perfil === 'Observador'
+    ? { inventory: null, lastInventory: null }
+    : inventoryState_(matByCode, balances);
   var estado = {
     usuario: sessao ? { nome: sessao.nome, perfil: sessao.perfil } : null,
     materials: materials, workOrders: workOrders, people: people, movements: movements,
     requisitions: reqData.requisitions, purchaseOrders: reqData.purchaseOrders,
+    inventory: invData.inventory, lastInventory: invData.lastInventory,
     users: []
   };
   if (perfil === 'Gestor') {
@@ -1262,4 +1277,216 @@ function requisitionsAndOrders_(matByCode, balances) {
   }).reverse();
 
   return { requisitions: requisitions, purchaseOrders: purchaseOrders };
+}
+
+/* ---------------- inventário (contagem física) ----------------
+ *
+ * Gestor e Separador contam aos poucos e salvam parcial (nada é ajustado
+ * nessa hora). Só o Gestor finaliza: para cada item contado cuja
+ * quantidade difere do saldo atual do sistema, gera uma movimentação de
+ * ajuste auditável (ENTRADA se contou a mais, SAIDA sem OS se contou a
+ * menos, motivo "Ajuste de inventário <ID>") levando o saldo ao contado.
+ * Item não contado fica como está. Um inventário aberto por vez.
+ */
+
+function openInventory_() {
+  var found = null;
+  rows_('Inventarios').forEach(function (inv) {
+    if (str_(inv.Status) === 'Em andamento') found = inv;
+  });
+  return found;
+}
+
+function inventoryItems_(inventoryId) {
+  return rows_('ItensInventario').filter(function (i) {
+    return str_(i.InventarioID) === inventoryId;
+  });
+}
+
+/** Inventário em andamento + relatório do último finalizado, para a tela. */
+function inventoryState_(matByCode, balances) {
+  var inventories = rows_('Inventarios');
+  function pack(inv) {
+    if (!inv) return null;
+    var items = inventoryItems_(str_(inv.ID)).map(function (i) {
+      var code = str_(i.CodigoMaterial);
+      var mat = matByCode[code] || {};
+      var counted = i.QuantidadeContada === '' ? null : num_(i.QuantidadeContada);
+      var balance = balances[code] || 0;
+      return {
+        code: code, description: str_(i.Descricao),
+        unit: mat.unit || '', location: mat.location || '',
+        balance: balance, counted: counted,
+        difference: counted === null ? null : counted - balance,
+        countedBy: str_(i.ContadoPor), countedAt: dateStr_(i.DataContagem),
+        adjustment: i.Ajuste === '' ? null : num_(i.Ajuste),
+        movementId: str_(i.MovimentacaoID)
+      };
+    }).sort(function (a, b) { return a.description.localeCompare(b.description); });
+    return {
+      id: str_(inv.ID), status: str_(inv.Status),
+      createdBy: str_(inv.CriadoPor), createdAt: dateStr_(inv.DataCriacao),
+      finishedBy: str_(inv.FinalizadoPor), finishedAt: dateStr_(inv.DataFinalizacao),
+      items: items
+    };
+  }
+  var open = null, lastFinished = null;
+  inventories.forEach(function (inv) {
+    if (str_(inv.Status) === 'Em andamento') open = inv;
+    if (str_(inv.Status) === 'Finalizado') lastFinished = inv;
+  });
+  return { inventory: pack(open), lastInventory: pack(lastFinished) };
+}
+
+/**
+ * Salva contagem parcial (cria o inventário se não houver um aberto).
+ * payload: { operator, items: [{materialCode, counted}] }
+ * counted vazio/null apaga a contagem daquele item. Nada é ajustado aqui.
+ */
+function saveInventoryCount(payload) {
+  return withLock_(function () {
+    var operator = str_(payload.operator);
+    if (!operator) throw new Error('Entre com seu usuário para contar.');
+    var items = payload.items || [];
+    if (!items.length) throw new Error('Informe a quantidade contada de pelo menos um item.');
+
+    // valida tudo antes de gravar
+    var plan = items.map(function (it) {
+      var code = str_(it.materialCode);
+      if (!code) throw new Error('Item sem código de material.');
+      var material = findMaterial_(code);
+      if (!material) throw new Error('Material ' + code + ' não encontrado no catálogo.');
+      var counted = null;
+      if (it.counted !== '' && it.counted !== null && it.counted !== undefined) {
+        counted = num_(it.counted);
+        if (isNaN(counted) || counted < 0) {
+          throw new Error('Quantidade contada inválida em ' + str_(material.Descricao) + '.');
+        }
+      }
+      return { code: code, material: material, counted: counted };
+    });
+
+    var inv = openInventory_();
+    if (!inv) {
+      var invId = newId_('INV');
+      sheet_('Inventarios').appendRow([invId, 'Em andamento', operator, new Date(), '', '']);
+      inv = { ID: invId, Status: 'Em andamento' };
+    }
+    var balances = computeBalances_(rows_('Movimentacoes'));
+    var existing = {};
+    inventoryItems_(str_(inv.ID)).forEach(function (i) { existing[str_(i.CodigoMaterial)] = i; });
+    var sh = sheet_('ItensInventario');
+    var saved = 0;
+    plan.forEach(function (p) {
+      var row = existing[p.code];
+      if (p.counted === null) {
+        if (row) sh.getRange(row._row, 6, 1, 3).setValues([['', '', '']]);
+        return;
+      }
+      if (row) {
+        sh.getRange(row._row, 5, 1, 4).setValues([[
+          balances[p.code] || 0, p.counted, operator, new Date()
+        ]]);
+      } else {
+        sh.appendRow([newId_('ITINV'), str_(inv.ID), p.code, str_(p.material.Descricao),
+          balances[p.code] || 0, p.counted, operator, new Date(), '', '']);
+      }
+      saved++;
+    });
+    return {
+      ok: true,
+      message: 'Contagem salva (' + saved + ' item(ns)) no inventário ' + str_(inv.ID) +
+        '. Nada foi ajustado ainda — o ajuste só acontece quando o gestor finalizar.'
+    };
+  });
+}
+
+/**
+ * Finaliza (só Gestor — perfil conferido no doPost): gera os ajustes e
+ * fecha o inventário com o relatório gravado nos itens.
+ * payload: { operator, inventoryId (opcional) }
+ */
+function finishInventory(payload) {
+  return withLock_(function () {
+    var operator = str_(payload.operator);
+    if (!operator) throw new Error('Entre com seu usuário para finalizar.');
+    var inv = null;
+    var wantedId = str_(payload.inventoryId);
+    rows_('Inventarios').forEach(function (x) {
+      if (wantedId ? str_(x.ID) === wantedId : str_(x.Status) === 'Em andamento') inv = x;
+    });
+    if (!inv) throw new Error('Nenhum inventário em andamento para finalizar.');
+    if (str_(inv.Status) === 'Finalizado') {
+      throw new Error('Este inventário já foi finalizado por ' + str_(inv.FinalizadoPor) + '.');
+    }
+    if (str_(inv.Status) !== 'Em andamento') {
+      throw new Error('Este inventário não está em andamento (' + str_(inv.Status) + ').');
+    }
+    var countedItems = inventoryItems_(str_(inv.ID)).filter(function (i) {
+      return i.QuantidadeContada !== '' && i.QuantidadeContada !== null;
+    });
+    if (!countedItems.length) {
+      throw new Error('Nenhum item contado ainda. Salve a contagem antes de finalizar.');
+    }
+
+    var balances = computeBalances_(rows_('Movimentacoes'));
+    // valida tudo antes de gravar: ajuste nunca deixa saldo negativo
+    var plan = countedItems.map(function (i) {
+      var code = str_(i.CodigoMaterial);
+      var counted = num_(i.QuantidadeContada);
+      if (counted < 0) throw new Error('Quantidade contada negativa em ' + str_(i.Descricao) + '.');
+      var balance = balances[code] || 0;
+      var material = findMaterial_(code);
+      return {
+        row: i, code: code, counted: counted, balance: balance,
+        diff: counted - balance, description: str_(i.Descricao),
+        unitPrice: material ? num_(material.PrecoUnitario) : 0
+      };
+    });
+
+    var shItems = sheet_('ItensInventario');
+    var adjusted = 0;
+    plan.forEach(function (p) {
+      var movementId = '';
+      if (p.diff !== 0) {
+        movementId = appendMovement_({
+          type: p.diff > 0 ? 'ENTRADA' : 'SAIDA',
+          materialCode: p.code, description: p.description,
+          quantity: Math.abs(p.diff), workOrderCode: '',
+          responsible: operator, operator: operator,
+          notes: 'Ajuste de inventário ' + str_(inv.ID) +
+            ' (contado ' + p.counted + ', sistema tinha ' + p.balance + ')',
+          unitPrice: p.unitPrice
+        });
+        adjusted++;
+      }
+      shItems.getRange(p.row._row, 5).setValue(p.balance);
+      shItems.getRange(p.row._row, 9, 1, 2).setValues([[p.diff, movementId]]);
+    });
+
+    var shInv = sheet_('Inventarios');
+    shInv.getRange(inv._row, 2).setValue('Finalizado');
+    shInv.getRange(inv._row, 5, 1, 2).setValues([[operator, new Date()]]);
+    recalcBalances_();
+    return {
+      ok: true,
+      message: 'Inventário ' + str_(inv.ID) + ' finalizado: ' + countedItems.length +
+        ' item(ns) contado(s), ' + adjusted + ' ajuste(s) lançado(s) no histórico. ' +
+        'Itens não contados ficaram como estavam.'
+    };
+  });
+}
+
+/** Descarta o inventário em andamento sem ajustar nada (só Gestor). */
+function cancelInventory(payload) {
+  return withLock_(function () {
+    var operator = str_(payload.operator);
+    if (!operator) throw new Error('Entre com seu usuário.');
+    var inv = openInventory_();
+    if (!inv) throw new Error('Nenhum inventário em andamento para descartar.');
+    var shInv = sheet_('Inventarios');
+    shInv.getRange(inv._row, 2).setValue('Cancelado');
+    shInv.getRange(inv._row, 5, 1, 2).setValues([[operator, new Date()]]);
+    return { ok: true, message: 'Inventário ' + str_(inv.ID) + ' descartado. Nenhum saldo foi alterado.' };
+  });
 }

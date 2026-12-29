@@ -30,7 +30,8 @@ Planilha "Kapplan — Controle de Estoque" (banco de dados)
   (`{ok:true, dados}` ou `{ok:false, erro}`).
 - **Banco:** a planilha, nas abas `Materiais`, `OSs`, `Responsaveis`,
   `Movimentacoes` e, para o fluxo de requisição, `Requisicoes`,
-  `ItensRequisicao`, `OrdensCompra` e `ItensOrdemCompra`, além de `Usuarios`
+  `ItensRequisicao`, `OrdensCompra` e `ItensOrdemCompra`, `Inventarios` e
+  `ItensInventario` (contagem física), além de `Usuarios`
   (login/perfis; a senha fica só como hash SHA-256 com salt, nunca em texto
   puro) e `Sessoes` (só o hash do token de cada login, com validade de 12 h)
   — todas criadas sozinhas pelo código quando necessárias. **Não renomeie
@@ -50,9 +51,9 @@ aparelho por até **12 horas** ou até tocar em **Sair**.
 
 | Perfil | Pode |
 |---|---|
-| **Gestor** (Ivanildo) | Tudo: lançar OS, compras e recebimento, fechar/reabrir OS, estorno, cadastros, criar/resetar senhas e definir perfis |
-| **Separador/Operador** (Anthony) | Entrada, saída e devolução de materiais; separar OSs; consultar estoque, OSs e compras. Não lança OS, não recebe compra, não fecha/reabre OS, não estorna, não mexe em cadastros/senhas |
-| **Observador** | Só visualizar estoque e OSs pendentes e finalizadas (sem valores) e gerar o **PDF da OS finalizada** (cabeçalho Kapplan, dados da OS, itens consumidos com descrição/quantidade, sem valores). Nenhuma escrita |
+| **Gestor** (Ivanildo e o supervisor) | Tudo, incluindo o estoque completo no Inventário com **Gerar CSV** e **Gerar PDF**: lançar OS, compras e recebimento, fechar/reabrir OS, estorno, cadastros, criar/resetar senhas e definir perfis, finalizar/descartar inventário |
+| **Separador/Operador** (Anthony) | Entrada, saída e devolução de materiais; separar OSs; contar no inventário e salvar a contagem; consultar estoque, OSs e compras. Não lança OS, não recebe compra, não fecha/reabre OS, não estorna, não mexe em cadastros/senhas, não finaliza inventário |
+| **Observador** | Só visualizar estoque e OSs pendentes e finalizadas (sem valores) e gerar o **PDF da OS finalizada** (cabeçalho Kapplan, dados da OS, itens consumidos com descrição/quantidade, sem valores). Nenhuma escrita, sem acesso ao inventário |
 
 - **Primeiro acesso:** enquanto nenhum gestor tiver senha, a tela de login
   mostra **"Primeiro acesso do gestor"** — o Ivanildo cria a senha dele
@@ -108,6 +109,35 @@ o que faltar vira compra — sem lançamento manual de saída para esse caminho
 Validações no servidor: não separa mais que o pedido nem mais que o saldo;
 requisição só é separada uma vez; recebimento não passa do faltante da ordem;
 OS fechada não aceita separação nem recebimento.
+
+### Inventário (contagem física)
+
+Botão **Inventário** na tela inicial (Gestor e Separador; Observador não vê):
+
+1. **Contagem aos poucos:** a tela lista os materiais com busca digitando
+   (nome, código ou local), saldo atual do sistema e o campo
+   **quantidade contada** de cada item. **Salvar contagem** guarda parcial
+   no servidor (quem contou e quando) **sem ajustar nada** — dá para parar
+   e continuar depois, inclusive outra pessoa.
+2. **Resumo de divergências** na própria tela: itens contados com diferença
+   (contado − sistema) destacada e a lista dos ainda não contados.
+3. **Finalizar** é só do **Gestor** (confirmação em dois toques no botão):
+   para cada item contado com divergência, o sistema lança uma movimentação
+   de **ajuste auditável** no histórico — entrada se contou a mais, saída
+   (sem OS) se contou a menos, com motivo "Ajuste de inventário" + ID —
+   levando o saldo ao contado. **Item não contado fica como está.** O
+   inventário fecha com o relatório dos ajustes, visível na tela.
+   O Separador conta e salva, mas não finaliza; o Gestor também pode
+   **descartar** um inventário em andamento sem alterar saldo nenhum.
+   Finalizar duas vezes é recusado, e ajuste nunca deixa saldo negativo.
+4. **Estoque completo em CSV/PDF:** na tela do Inventário, os botões
+   **Gerar CSV** (arquivo `.csv` com código, descrição, unidade, saldo e
+   local, separador `;` e BOM para abrir certo no Excel) e **Gerar PDF**
+   (janela de impressão A4 com cabeçalho Kapplan, data/hora, quem gerou,
+   total de itens e a tabela completa, sem valores) exportam **todos** os
+   materiais, independente da busca/contagem na tela. É assim que o
+   supervisor — cadastrado como **Gestor** — consulta e leva o estoque
+   completo. Observador continua sem acesso ao inventário.
 
 ## Arquivos deste repositório
 
@@ -207,6 +237,10 @@ operadores (vale salvar nos favoritos do celular de cada um).
   > `Codigo.gs` novo (nova versão da implantação) juntos — tela nova com
   > backend antigo (ou o contrário) não conversa. Depois de atualizar, o
   > primeiro acesso pede para o Ivanildo criar a senha de gestor.
+  > **Atualização do inventário:** mesma regra — `index.html` novo (push) e
+  > `Codigo.gs` novo editando a **implantação existente → Nova versão**
+  > (mesma URL `/exec`), juntos. As abas `Inventarios`/`ItensInventario`
+  > são criadas sozinhas no primeiro uso.
 
 ## Primeiro uso
 
@@ -258,7 +292,12 @@ operadores (vale salvar nos favoritos do celular de cada um).
    consumo voltam, e o estorno aparece vinculado ao lançamento original.
 7. Abra o mesmo link em outro aparelho/navegador e lance ao mesmo tempo —
    os dois lançamentos entram sem se atropelar.
-8. Fluxo completo: **Lançar OS** pedindo mais do que o saldo de um item →
+8. Inventário: **Inventário** → conte um item a mais e outro a menos que o
+   saldo, salve parcial e confira que nada mudou no saldo; entre como
+   separador e confira que não há botão de finalizar; como gestor, finalize
+   (dois toques) → os ajustes aparecem no Histórico com o motivo do
+   inventário, os saldos batem com o contado e item não contado não muda.
+9. Fluxo completo: **Lançar OS** pedindo mais do que o saldo de um item →
    OS nasce "Pendente de verificação"; abra a OS e **Separar materiais**
    confirmando o que tem → o separado vira saída, o faltante gera a ordem em
    **Compras** e a OS fica "Aguardando compra"; registre o recebimento na
