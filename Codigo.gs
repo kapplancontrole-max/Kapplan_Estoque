@@ -1,10 +1,15 @@
 /**
- * Controle de Estoque Kapplan — Google Apps Script (App da Web)
+ * Controle de Estoque Kapplan — Google Apps Script (API JSON)
  *
- * Banco de dados: a própria planilha "Kapplan — Controle de Estoque"
- * (abas Materiais, OSs, Responsaveis e Movimentacoes).
- * Vários operadores usam o mesmo link; as escritas usam LockService
- * para não colidirem quando dois lançam ao mesmo tempo.
+ * Arquitetura: a tela (index.html) fica hospedada no GitHub Pages
+ * (https://kapplancontrole-max.github.io/Kapplan_Estoque/) e chama este
+ * script como API JSON via doPost. O banco de dados é a própria planilha
+ * "Kapplan — Controle de Estoque" (abas Materiais, OSs, Responsaveis e
+ * Movimentacoes). Vários operadores usam o mesmo link; as escritas usam
+ * LockService para não colidirem quando dois lançam ao mesmo tempo.
+ *
+ * doGet continua servindo a Pagina.html como alternativa (a mesma tela,
+ * direto pelo link do Apps Script), mas o uso normal é pelo GitHub Pages.
  */
 
 var SPREADSHEET_ID = '1rAONS6cewJ_ciZRwW7j1mtWXNDIi2PpGsKVaz252H0g';
@@ -18,10 +23,59 @@ var HEADERS = {
 };
 
 function doGet() {
+  // Alternativa: a mesma tela servida direto pelo Apps Script.
+  // O uso normal é o index.html no GitHub Pages chamando o doPost abaixo.
   return HtmlService.createTemplateFromFile('Pagina')
     .evaluate()
     .setTitle('Controle de Estoque Kapplan')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/* ---------------- API JSON (front no GitHub Pages) ---------------- */
+
+/**
+ * Recebe POST com corpo JSON: { "acao": "...", "dados": { ... } }
+ * e devolve JSON: { "ok": true, "dados": ... } ou { "ok": false, "erro": "..." }.
+ *
+ * O front envia Content-Type text/plain de propósito: assim o navegador
+ * não faz a requisição de preflight (OPTIONS), que o Apps Script não
+ * responde — é o jeito padrão de chamar Apps Script de outra origem.
+ */
+function doPost(e) {
+  try {
+    var corpo = {};
+    if (e && e.postData && e.postData.contents) {
+      corpo = JSON.parse(e.postData.contents);
+    }
+    var acao = str_(corpo.acao);
+    var dados = corpo.dados || {};
+    var resultado;
+
+    switch (acao) {
+      case 'estado':           resultado = getState(); break;
+      case 'lancamento':       resultado = createMovement(dados); break;
+      case 'estorno':          resultado = reverseMovement(dados); break;
+      case 'abrirOS':          resultado = createWorkOrder(dados); break;
+      case 'fecharOS':         resultado = closeWorkOrder(dados); break;
+      case 'reabrirOS':        resultado = reopenWorkOrder(dados); break;
+      case 'salvarMaterial':   resultado = saveMaterial(dados); break;
+      case 'salvarResponsavel': resultado = savePerson(dados); break;
+      default:
+        throw new Error('Ação desconhecida: "' + acao + '".');
+    }
+
+    // Funções de escrita já devolvem {ok, message}; as de leitura vão em "dados".
+    if (resultado && resultado.ok === true) return jsonResponse_(resultado);
+    return jsonResponse_({ ok: true, dados: resultado });
+  } catch (err) {
+    return jsonResponse_({ ok: false, erro: err && err.message ? err.message : String(err) });
+  }
+}
+
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
 }
 
 /* ---------------- infra ---------------- */

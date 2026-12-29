@@ -1,12 +1,45 @@
-# Controle de Estoque Kapplan — App Web (Google Apps Script)
+# Controle de Estoque Kapplan — GitHub Pages + Apps Script + Planilha
 
 Sistema web multioperador de controle de estoque de materiais elétricos da Kapplan.
 Vários operadores usam o mesmo link, no celular ou no computador, e tudo grava
 direto na planilha do Google **"Kapplan — Controle de Estoque"**
 (conta `kapplancontrole@gmail.com`), que é o banco de dados visível do sistema.
 
+## Arquitetura
+
+```
+Operador (celular/PC)
+   │  abre a tela
+   ▼
+GitHub Pages — index.html
+https://kapplancontrole-max.github.io/Kapplan_Estoque/
+   │  fetch POST JSON {acao, dados}  (Content-Type text/plain, sem preflight)
+   ▼
+Google Apps Script — Codigo.gs (API JSON, doPost)
+   │  lê/grava com LockService
+   ▼
+Planilha "Kapplan — Controle de Estoque" (banco de dados)
+```
+
+- **Front-end:** `index.html` na raiz deste repositório, publicado pelo
+  **GitHub Pages** (já ativo na branch `main`):
+  https://kapplancontrole-max.github.io/Kapplan_Estoque/
+- **Backend:** `Codigo.gs` publicado como **App da Web** do Apps Script.
+  Recebe `POST {acao, dados}` e devolve JSON
+  (`{ok:true, dados}` ou `{ok:false, erro}`).
+- **Banco:** a planilha, nas abas `Materiais`, `OSs`, `Responsaveis` e
+  `Movimentacoes` — **não renomeie abas nem cabeçalhos**:
+  `Materiais` (Codigo, Descricao, Unidade, PrecoUnitario, EstoqueMinimo, SaldoAtual,
+  FotoURL, Local), `OSs` (CodigoOS, ClienteLocal, Status, DataAbertura, DataFechamento,
+  FechadaPor, Reaberturas), `Responsaveis` (Codigo, Nome, Funcao, Ativo) e
+  `Movimentacoes` (ID, DataHora, Tipo, CodigoMaterial, Descricao, Quantidade, CodigoOS,
+  ResponsavelRetirada, LancadoPor, MotivoObs, LancamentoOriginalID, PrecoUnitario, ValorTotal).
+
+## O sistema
+
 - **Tela inicial enxuta:** três botões grandes — **Entrada / Saída / OSs** — e a
-  lista de saldo com busca (busca também pelo local onde o material fica guardado).
+  lista de saldo com busca (busca também pelo local onde o material fica guardado;
+  foto do item atrás de botão discreto, quando houver).
 - **Menu Mais:** Devolução, Histórico (com estorno) e Cadastros.
 - **Saída e devolução** exigem código de OS aberta + responsável.
 - **OS** mostra o consumo líquido item a item e o custo total pelos preços do
@@ -21,83 +54,96 @@ direto na planilha do Google **"Kapplan — Controle de Estoque"**
 
 | Arquivo | O que é |
 |---|---|
-| `Codigo.gs` | Servidor (Apps Script): lê/grava a planilha, validações, saldo, OS, estorno |
-| `Pagina.html` | A tela do sistema (celular e computador) |
+| `index.html` | A tela do sistema, publicada no GitHub Pages; chama a API via `fetch` |
+| `Codigo.gs` | Backend Apps Script: API JSON (`doPost`) sobre a planilha — validações, saldo, OS, estorno |
+| `Pagina.html` | Alternativa: a mesma tela servida direto pelo Apps Script (`doGet`), sem GitHub Pages |
 | `appsscript.json` | Manifesto: App da Web executando como proprietário, acesso por link, fuso `America/Sao_Paulo` |
 | `.clasp.json.example` | Modelo da configuração do clasp — copie para `.clasp.json` e cole seu `scriptId` |
+| `.claspignore` | Impede o clasp de subir `index.html`/docs para o Apps Script |
 | `.gitignore` | Mantém o `.clasp.json` local fora do GitHub |
 
-As abas da planilha são o banco — **não renomeie abas nem cabeçalhos**:
-`Materiais` (Codigo, Descricao, Unidade, PrecoUnitario, EstoqueMinimo, SaldoAtual,
-FotoURL, Local), `OSs` (CodigoOS, ClienteLocal, Status, DataAbertura, DataFechamento,
-FechadaPor, Reaberturas), `Responsaveis` (Codigo, Nome, Funcao, Ativo) e
-`Movimentacoes` (ID, DataHora, Tipo, CodigoMaterial, Descricao, Quantidade, CodigoOS,
-ResponsavelRetirada, LancadoPor, MotivoObs, LancamentoOriginalID, PrecoUnitario, ValorTotal).
+## Publicação (passo a passo)
 
-## Implantação pelo GitHub + clasp (recomendado)
+### 1. Publicar o backend (Apps Script como App da Web)
 
 Pré-requisitos: Node.js instalado e a API do Apps Script ativada na conta
 (em script.google.com → Configurações → "API do Google Apps Script" ligada).
 
-1. Crie o repositório no GitHub, clone na sua máquina e coloque estes arquivos na raiz.
-2. Instale o clasp (uma vez só):
-   ```
-   npm install -g @google/clasp
-   ```
-3. Faça login **na conta da Kapplan** (`kapplancontrole@gmail.com`):
-   ```
-   clasp login
-   ```
-4. Ligue a pasta ao projeto Apps Script. Dois caminhos:
-   - **Criar o projeto já ligado à planilha** (o clasp gera o `.clasp.json` sozinho):
-     ```
-     clasp create --type sheets --title "Controle de Estoque Kapplan" --parentId 1rAONS6cewJ_ciZRwW7j1mtWXNDIi2PpGsKVaz252H0g
-     ```
-   - **Usar um projeto já criado** (pela planilha: Extensões → Apps Script; o ID fica
-     em Configurações do projeto → ID do script): copie o modelo e cole o ID:
-     ```
-     cp .clasp.json.example .clasp.json
-     ```
-5. Envie o código e implante como App da Web:
-   ```
-   clasp push
-   clasp deploy --description "v1"
-   ```
-   Na primeira vez o Google pede autorização da conta proprietária — aceite.
-   O comando devolve a **URL do App da Web**: é esse link que vai para os operadores
-   (vale salvar nos favoritos do celular de cada um).
-6. Confira a implantação em `clasp deployments`. Para abrir o editor: `clasp open`.
+```
+npm install -g @google/clasp   # uma vez só
+clasp login                    # login na conta kapplancontrole@gmail.com
+```
 
-### Atualizar depois
+Ligue a pasta ao projeto Apps Script — dois caminhos:
 
-Edite os arquivos, faça commit/push no GitHub e então:
+- **Criar o projeto já ligado à planilha** (o clasp gera o `.clasp.json` sozinho):
+  ```
+  clasp create --type sheets --title "Controle de Estoque Kapplan" --parentId 1rAONS6cewJ_ciZRwW7j1mtWXNDIi2PpGsKVaz252H0g
+  ```
+- **Usar um projeto já criado** (pela planilha: Extensões → Apps Script; o ID fica
+  em Configurações do projeto → ID do script): copie o modelo e cole o ID:
+  ```
+  cp .clasp.json.example .clasp.json
+  ```
+
+Envie o código e implante:
 
 ```
 clasp push
-clasp redeploy <ID_DA_IMPLANTACAO> --description "o que mudou"
+clasp deploy --description "v1"
 ```
 
-O `redeploy` na **mesma implantação** mantém a mesma URL para os operadores.
-(`clasp push` sozinho atualiza o código no editor, mas o link publicado só muda
-depois de uma nova implantação/redeploy.)
+Na primeira vez o Google pede autorização da conta proprietária — aceite.
+A implantação roda **como proprietário** (`USER_DEPLOYING`) e com acesso
+**qualquer pessoa com o link** (`ANYONE_ANONYMOUS`), conforme o `appsscript.json`.
+Copie a **URL do App da Web** (termina em `/exec`) — é ela que liga o front ao backend.
+Confira implantações com `clasp deployments`; para abrir o editor: `clasp open`.
 
-## Alternativa manual (sem clasp)
+> Sem clasp também dá: abra a planilha na conta `kapplancontrole@gmail.com` →
+> **Extensões → Apps Script**, cole o `Codigo.gs`, crie o HTML **`Pagina`** com o
+> conteúdo de `Pagina.html`, e **Implantar → Nova implantação → App da Web** com
+> *Executar como:* **Eu** e *Quem pode acessar:* **Qualquer pessoa**. Copie a URL `/exec`.
 
-1. Abra a planilha **"Kapplan — Controle de Estoque"** na conta `kapplancontrole@gmail.com`.
-2. Menu **Extensões → Apps Script**.
-3. Apague o conteúdo de `Código.gs` e cole o conteúdo de `Codigo.gs` deste repositório.
-4. Crie um arquivo HTML chamado exatamente **`Pagina`** (+ → HTML) e cole o conteúdo de `Pagina.html`.
-5. **Implantar → Nova implantação → App da Web**, com:
-   - *Executar como:* **Eu** (proprietário);
-   - *Quem pode acessar:* **Qualquer pessoa** (quem tiver o link).
-6. Autorize quando o Google pedir e copie a **URL do App da Web** para os operadores.
-7. Para atualizar depois: cole o código novo e use **Implantar → Gerenciar
-   implantações → editar (lápis) → Nova versão**, mantendo a mesma URL.
+### 2. Ligar o front à API
+
+No topo do script do `index.html`, cole a URL copiada:
+
+```js
+var CONFIG = {
+  APPS_SCRIPT_URL: "https://script.google.com/macros/s/XXXX/exec"
+};
+```
+
+Enquanto estiver `COLE_AQUI_A_URL_DO_APPS_SCRIPT`, a tela mostra um aviso
+explicando que falta colar a URL — nada quebra.
+
+### 3. Publicar o front (GitHub Pages)
+
+```
+git add index.html
+git commit -m "Liga o front à API do Apps Script"
+git push
+```
+
+O GitHub Pages já está ativo na branch `main`, então em ~1 minuto a tela abre em
+**https://kapplancontrole-max.github.io/Kapplan_Estoque/** — é esse o link dos
+operadores (vale salvar nos favoritos do celular de cada um).
+
+### Atualizar depois
+
+- **Mudou a tela** (`index.html`): commit + push. O Pages atualiza sozinho.
+- **Mudou o backend** (`Codigo.gs`/`Pagina.html`): `clasp push` e depois
+  ```
+  clasp redeploy <ID_DA_IMPLANTACAO> --description "o que mudou"
+  ```
+  O `redeploy` na **mesma implantação** mantém a mesma URL `/exec`, então o
+  `index.html` não precisa mudar. (`clasp push` sozinho atualiza o código no
+  editor, mas a API publicada só muda depois do redeploy.)
 
 ## Primeiro uso
 
-1. Abra o link, vá em **Mais → Cadastros** e cadastre os responsáveis
-   (quem retira material e quem lança no sistema).
+1. Abra o link do GitHub Pages, vá em **Mais → Cadastros** e cadastre os
+   responsáveis (quem retira material e quem lança no sistema).
 2. Cada operador seleciona o próprio nome em **"Quem lança"** no topo — o
    navegador lembra a escolha naquele aparelho.
 3. Faça o levantamento: lance **Entrada** com a quantidade contada de cada item
@@ -107,13 +153,17 @@ depois de uma nova implantação/redeploy.)
 
 ## Segurança — leia antes de divulgar o link
 
-- **Quem tiver o link acessa.** Não há senha: o App da Web roda como a conta
-  proprietária (`kapplancontrole@gmail.com`) e qualquer pessoa com a URL abre a tela.
-  Trate o link como uma chave: passe só para os operadores e não publique.
+- **Quem tiver o link acessa.** Não há senha: a página do GitHub Pages é pública
+  e a API roda como a conta proprietária (`kapplancontrole@gmail.com`), aceitando
+  qualquer chamada com a URL `/exec`. Trate os links como chave: passe só para os
+  operadores e não publique em lugar aberto. (O repositório sendo público, a URL
+  da API fica visível no `index.html` — se isso incomodar, torne o repositório
+  privado; o Pages continua funcionando nos planos que permitem.)
 - **Operador se identifica selecionando o nome**, sem login. A auditoria
   (quem lançou, quem retirou, quem fechou/reabriu, motivo do estorno) vale pela
   seleção feita na tela — é controle de confiança da equipe, não autenticação.
-- Se o link vazar, gere uma nova implantação (nova URL) e arquive a antiga em
+- Se o link vazar, gere uma nova implantação (nova URL `/exec`), atualize o
+  `APPS_SCRIPT_URL` no `index.html`, faça push e arquive a implantação antiga em
   **Implantar → Gerenciar implantações**.
 - A planilha continua sendo a fonte da verdade: dá para conferir tudo nela,
   e o histórico de versões do Google Drive protege contra edição acidental.
