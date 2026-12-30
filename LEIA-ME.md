@@ -72,6 +72,14 @@ aparelho por até **12 horas** ou até tocar em **Sair**.
 - **Tela inicial enxuta:** três botões grandes — **Entrada / Saída / OSs** — e a
   lista de saldo com busca (busca também pelo local onde o material fica guardado;
   foto do item atrás de botão discreto, quando houver).
+- **Foto do material pelo celular/PC:** em **Mais → Cadastros → Material**,
+  o gestor toca em **Enviar foto** (câmera ou galeria), confere a prévia e
+  salva — a tela reduz a imagem no aparelho (máx. 900px, JPEG) e o sistema
+  guarda o arquivo na pasta **"Kapplan Estoque - Fotos"** do Google Drive da
+  conta dona da planilha, com compartilhamento por link de leitura; a URL
+  fica na coluna `FotoURL`. Enviar outra foto substitui a anterior (a antiga
+  vai para a lixeira do Drive) e **Remover foto** apaga foto e URL. O botão
+  **Foto** aparece na lista de saldo e nas sugestões de busca do material.
 - **Menu Mais:** Devolução, Histórico (com estorno) e Cadastros.
 - **Saída e devolução** exigem código de OS aberta + responsável.
 - **OS** mostra o consumo líquido item a item e o custo total pelos preços do
@@ -241,6 +249,13 @@ operadores (vale salvar nos favoritos do celular de cada um).
   > `Codigo.gs` novo editando a **implantação existente → Nova versão**
   > (mesma URL `/exec`), juntos. As abas `Inventarios`/`ItensInventario`
   > são criadas sozinhas no primeiro uso.
+  > **Atualização da foto pelo celular:** mesma regra — `index.html` novo
+  > (push) e `Codigo.gs` novo editando a **implantação existente → Nova
+  > versão** (mesma URL `/exec`), juntos. Na primeira vez, o Google pode
+  > pedir **autorização de acesso ao Drive** (a foto é salva na pasta
+  > "Kapplan Estoque - Fotos" da conta dona da planilha) — autorize com a
+  > conta `kapplancontrole@gmail.com`. Se o pedido aparecer ao salvar a
+  > primeira foto, autorize e tente de novo.
 
 ## Primeiro uso
 

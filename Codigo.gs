@@ -49,6 +49,8 @@ var PERMISSOES = {
   fecharOS:          ['Gestor'],
   reabrirOS:         ['Gestor'],
   salvarMaterial:    ['Gestor'],
+  enviarFotoMaterial: ['Gestor'],
+  removerFotoMaterial: ['Gestor'],
   salvarResponsavel: ['Gestor'],
   salvarUsuario:     ['Gestor'],
   lancarOS:          ['Gestor'],
@@ -113,6 +115,8 @@ function doPost(e) {
       case 'fecharOS':         resultado = closeWorkOrder(dados); break;
       case 'reabrirOS':        resultado = reopenWorkOrder(dados); break;
       case 'salvarMaterial':   resultado = saveMaterial(dados); break;
+      case 'enviarFotoMaterial': resultado = uploadMaterialPhoto(dados); break;
+      case 'removerFotoMaterial': resultado = removeMaterialPhoto(dados); break;
       case 'salvarResponsavel': resultado = savePerson(dados); break;
       case 'salvarUsuario':    resultado = saveUser_(dados); break;
       case 'lancarOS':         resultado = createWorkOrderWithRequisition(dados); break;
@@ -919,7 +923,118 @@ function saveMaterial(payload) {
       ]);
     }
     recalcBalances_();
-    return { ok: true, message: 'Material salvo (' + code + ').' };
+    return { ok: true, message: 'Material salvo (' + code + ').', code: code };
+  });
+}
+
+/* ---------------- foto do material (Drive) ----------------
+ *
+ * A foto vem do celular/PC já redimensionada e comprimida pela tela
+ * (JPEG ~900px). Aqui ela é validada (tipo pelos bytes, tamanho máximo),
+ * salva na pasta "Kapplan Estoque - Fotos" do Drive da conta dona da
+ * planilha, compartilhada por link de leitura, e a URL exibível em <img>
+ * fica gravada em FotoURL. Enviar outra foto do mesmo material manda a
+ * anterior para a lixeira, sem acumular lixo.
+ */
+
+var FOTO_PASTA = 'Kapplan Estoque - Fotos';
+var FOTO_MAX_BYTES = 3 * 1024 * 1024; // a tela comprime; isto é só a trava
+
+function fotoPasta_() {
+  var pastas = DriveApp.getFoldersByName(FOTO_PASTA);
+  return pastas.hasNext() ? pastas.next() : DriveApp.createFolder(FOTO_PASTA);
+}
+
+function fotoNomeArquivo_(code, ext) {
+  var limpo = str_(code).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return (limpo || 'material') + '.' + ext;
+}
+
+/** ID do Drive a partir de uma FotoURL nossa (thumbnail/uc/file/d). */
+function fotoIdDaUrl_(url) {
+  var u = str_(url);
+  var m = u.match(/[?&]id=([A-Za-z0-9_-]{10,})/) || u.match(/\/file\/d\/([A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : '';
+}
+
+function fotoLixeira_(fileId) {
+  if (!fileId) return;
+  try { DriveApp.getFileById(fileId).setTrashed(true); } catch (e) { /* já sumiu */ }
+}
+
+/** Tipo real da imagem pelos primeiros bytes; '' se não for imagem aceita. */
+function fotoTipoReal_(bytes) {
+  function b(i) { return bytes[i] < 0 ? bytes[i] + 256 : bytes[i]; }
+  if (bytes.length > 3 && b(0) === 0xFF && b(1) === 0xD8 && b(2) === 0xFF) {
+    return { mime: 'image/jpeg', ext: 'jpg' };
+  }
+  if (bytes.length > 8 && b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4E && b(3) === 0x47) {
+    return { mime: 'image/png', ext: 'png' };
+  }
+  if (bytes.length > 12 &&
+      b(0) === 0x52 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x46 && // RIFF
+      b(8) === 0x57 && b(9) === 0x45 && b(10) === 0x42 && b(11) === 0x50) { // WEBP
+    return { mime: 'image/webp', ext: 'webp' };
+  }
+  return null;
+}
+
+function uploadMaterialPhoto(payload) {
+  return withLock_(function () {
+    var code = str_(payload.code);
+    if (!code) throw new Error('Salve o material antes de enviar a foto.');
+    var material = findMaterial_(code);
+    if (!material) throw new Error('Material não encontrado: ' + code + '.');
+
+    var base64 = str_(payload.base64).replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (!base64) throw new Error('Nenhuma foto foi enviada.');
+    // trava antes de decodificar: base64 tem ~4/3 do tamanho real
+    if (base64.length > Math.ceil(FOTO_MAX_BYTES * 4 / 3) + 4) {
+      throw new Error('Foto muito grande. Tente outra foto (a tela reduz automaticamente).');
+    }
+    var bytes;
+    try {
+      bytes = Utilities.base64Decode(base64);
+    } catch (e) {
+      throw new Error('A foto enviada está ilegível. Tente de novo.');
+    }
+    if (!bytes || !bytes.length) throw new Error('Nenhuma foto foi enviada.');
+    if (bytes.length > FOTO_MAX_BYTES) {
+      throw new Error('Foto muito grande. Tente outra foto (a tela reduz automaticamente).');
+    }
+    var tipo = fotoTipoReal_(bytes);
+    if (!tipo) throw new Error('O arquivo enviado não é uma imagem válida (JPG, PNG ou WebP).');
+
+    var pasta = fotoPasta_();
+    var nome = fotoNomeArquivo_(code, tipo.ext);
+    // foto anterior do mesmo material (mesmo nome ou URL antiga) vai p/ lixeira
+    var anteriores = pasta.getFilesByName(nome);
+    var idsAnteriores = [];
+    while (anteriores.hasNext()) idsAnteriores.push(anteriores.next().getId());
+    var idUrlAntiga = fotoIdDaUrl_(material.FotoURL);
+    if (idUrlAntiga && idsAnteriores.indexOf(idUrlAntiga) < 0) idsAnteriores.push(idUrlAntiga);
+
+    var blob = Utilities.newBlob(bytes, tipo.mime, nome);
+    var arquivo = pasta.createFile(blob);
+    arquivo.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    var url = 'https://drive.google.com/thumbnail?id=' + arquivo.getId() + '&sz=w1200';
+    sheet_('Materiais').getRange(material._row, 7).setValue(url);
+
+    idsAnteriores.forEach(function (id) {
+      if (id !== arquivo.getId()) fotoLixeira_(id);
+    });
+    return { ok: true, message: 'Foto do material ' + code + ' salva.', code: code, photoUrl: url };
+  });
+}
+
+function removeMaterialPhoto(payload) {
+  return withLock_(function () {
+    var code = str_(payload.code);
+    var material = code ? findMaterial_(code) : null;
+    if (!material) throw new Error('Material não encontrado: ' + code + '.');
+    fotoLixeira_(fotoIdDaUrl_(material.FotoURL));
+    sheet_('Materiais').getRange(material._row, 7).setValue('');
+    return { ok: true, message: 'Foto do material ' + code + ' removida.', code: code, photoUrl: '' };
   });
 }
 

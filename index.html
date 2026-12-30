@@ -34,6 +34,13 @@
   .saldo small{display:block;font-size:12px;font-weight:500;color:var(--cinza)}
   .baixo{color:var(--alerta)}
   .fotoBtn{border:1px solid var(--borda);background:#fff;border-radius:10px;padding:8px 10px;cursor:pointer;font-size:14px}
+  .fotoCaixa{border:1px solid var(--borda);border-radius:14px;background:#fff;padding:12px;text-align:center}
+  .fotoCaixa img{max-width:100%;max-height:220px;border-radius:10px;display:block;margin:0 auto 10px}
+  .fotoCaixa .semFoto{color:var(--cinza);font-size:14px;padding:14px 0}
+  .fotoAcoes{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .fotoAcoes button{border:1px solid var(--borda);background:#fff;border-radius:10px;padding:11px 16px;cursor:pointer;font-size:15px;font-weight:600;color:var(--petroleo-escuro)}
+  .fotoAcoes button.removerFoto{color:var(--alerta)}
+  .autoFotoBtn{float:right;border:1px solid var(--borda);background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:13px;color:var(--petroleo-escuro)}
   label{display:block;font-size:14px;font-weight:600;margin:14px 0 6px}
   input,select,textarea{width:100%;padding:13px;font-size:16px;border:1px solid var(--borda);border-radius:12px;background:#fff;color:var(--texto)}
   .principal{width:100%;border:0;border-radius:14px;padding:17px;font-size:18px;font-weight:700;color:#fff;background:var(--petroleo);cursor:pointer;margin-top:20px}
@@ -310,8 +317,17 @@
     <input id="mMinimo" type="number" inputmode="decimal" min="0" step="any">
     <label>Local onde fica guardado</label>
     <input id="mLocal" type="text" placeholder="Prateleira, gaveta, caixa…">
-    <label>Foto (URL, opcional)</label>
-    <input id="mFoto" type="url" placeholder="https://…">
+    <label>Foto do material (opcional)</label>
+    <div class="fotoCaixa">
+      <img id="mFotoPrevia" alt="Foto do material" class="oculto">
+      <div id="mFotoSem" class="semFoto">Sem foto. Toque em Enviar foto para tirar uma foto ou escolher da galeria.</div>
+      <div class="fotoAcoes">
+        <button type="button" onclick="document.getElementById('mFotoArquivo').click()">Enviar foto</button>
+        <button type="button" id="mFotoRemover" class="removerFoto oculto" onclick="removerFotoEscolhida()">Remover foto</button>
+      </div>
+      <input id="mFotoArquivo" type="file" accept="image/*" class="oculto" onchange="fotoEscolhida(this)">
+      <input id="mFotoUrl" type="hidden">
+    </div>
     <button class="principal" onclick="salvarMaterial()">Salvar material</button>
     <div id="listaMateriais"></div>
 
@@ -465,7 +481,9 @@ function ligarBuscaMaterial(input){
       lista.innerHTML = '<div class="autoVazio">Nenhum material com esse nome ou código.</div>';
     } else {
       lista.innerHTML = atuais.map(function(m, i){
-        return '<div class="autoItem" data-i="' + i + '"><div class="desc">' + esc(m.description) + '</div>' +
+        return '<div class="autoItem" data-i="' + i + '">' +
+          (m.photoUrl ? '<button type="button" class="autoFotoBtn" data-foto="' + i + '">Foto</button>' : '') +
+          '<div class="desc">' + esc(m.description) + '</div>' +
           '<div class="det">' + esc(m.code) + ' · saldo ' + qtd(m.balance) + ' ' + esc(m.unit) +
           (m.location ? ' · Local: ' + esc(m.location) : '') + '</div></div>';
       }).join('');
@@ -473,6 +491,13 @@ function ligarBuscaMaterial(input){
         el.addEventListener('mousedown', function(ev){
           ev.preventDefault();
           selecionar(atuais[Number(el.getAttribute('data-i'))]);
+        });
+      });
+      Array.prototype.forEach.call(lista.querySelectorAll('.autoFotoBtn'), function(btn){
+        btn.addEventListener('mousedown', function(ev){
+          ev.preventDefault();
+          ev.stopPropagation();
+          verFoto(atuais[Number(btn.getAttribute('data-foto'))].photoUrl);
         });
       });
     }
@@ -954,10 +979,79 @@ function editarMaterial(code){
   document.getElementById('mPreco').value = m.unitPrice;
   document.getElementById('mMinimo').value = m.minStock;
   document.getElementById('mLocal').value = m.location;
-  document.getElementById('mFoto').value = m.photoUrl;
+  mostrarFotoMaterial(m.photoUrl || '');
   window.scrollTo(0, 0);
 }
+/* ---------- foto do material (celular/PC) ---------- */
+var fotoNovaBase64 = '';   // foto escolhida e ainda não enviada
+var fotoRemover = false;   // pediu para tirar a foto atual ao salvar
+function mostrarFotoMaterial(url){
+  fotoNovaBase64 = '';
+  fotoRemover = false;
+  document.getElementById('mFotoUrl').value = url || '';
+  document.getElementById('mFotoArquivo').value = '';
+  var img = document.getElementById('mFotoPrevia');
+  if (url){ img.src = url; img.classList.remove('oculto'); }
+  else { img.removeAttribute('src'); img.classList.add('oculto'); }
+  document.getElementById('mFotoSem').classList.toggle('oculto', !!url);
+  document.getElementById('mFotoRemover').classList.toggle('oculto', !url);
+}
+function fotoEscolhida(input){
+  var arquivo = input.files && input.files[0];
+  if (!arquivo) return;
+  if (arquivo.type && arquivo.type.indexOf('image/') !== 0){
+    toast('Escolha uma imagem (foto da câmera ou da galeria).', true);
+    input.value = '';
+    return;
+  }
+  var leitor = new FileReader();
+  leitor.onload = function(){
+    var img = new Image();
+    img.onload = function(){
+      // reduz no aparelho: máx. 900px, JPEG 0,8 — envio leve p/ o Apps Script
+      var escala = Math.min(1, 900 / Math.max(img.width, img.height));
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * escala));
+      canvas.height = Math.max(1, Math.round(img.height * escala));
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      var dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      fotoNovaBase64 = dataUrl.split(',')[1] || '';
+      fotoRemover = false;
+      var previa = document.getElementById('mFotoPrevia');
+      previa.src = dataUrl;
+      previa.classList.remove('oculto');
+      document.getElementById('mFotoSem').classList.add('oculto');
+      document.getElementById('mFotoRemover').classList.remove('oculto');
+      toast('Foto pronta. Toque em Salvar material para enviar.');
+    };
+    img.onerror = function(){ toast('Não consegui ler essa foto. Tente outra.', true); };
+    img.src = leitor.result;
+  };
+  leitor.onerror = function(){ toast('Não consegui ler essa foto. Tente outra.', true); };
+  leitor.readAsDataURL(arquivo);
+}
+function removerFotoEscolhida(){
+  fotoNovaBase64 = '';
+  fotoRemover = true;
+  document.getElementById('mFotoArquivo').value = '';
+  var img = document.getElementById('mFotoPrevia');
+  img.removeAttribute('src');
+  img.classList.add('oculto');
+  document.getElementById('mFotoSem').classList.remove('oculto');
+  document.getElementById('mFotoRemover').classList.add('oculto');
+  toast('A foto será removida ao tocar em Salvar material.');
+}
+function limparFormularioMaterial(){
+  ['mCodigo','mDescricao','mUnidade','mPreco','mMinimo','mLocal'].forEach(function(id){
+    document.getElementById(id).value = '';
+  });
+  mostrarFotoMaterial('');
+}
 function salvarMaterial(){
+  var fotoAtual = document.getElementById('mFotoUrl').value;
   chamar('salvarMaterial', {
     code: document.getElementById('mCodigo').value,
     description: document.getElementById('mDescricao').value,
@@ -965,12 +1059,24 @@ function salvarMaterial(){
     unitPrice: document.getElementById('mPreco').value,
     minStock: document.getElementById('mMinimo').value,
     location: document.getElementById('mLocal').value,
-    photoUrl: document.getElementById('mFoto').value
+    photoUrl: fotoRemover ? '' : fotoAtual
   }, function(res){
-    ['mCodigo','mDescricao','mUnidade','mPreco','mMinimo','mLocal','mFoto'].forEach(function(id){
-      document.getElementById(id).value = '';
-    });
-    recarregarComMensagem(res);
+    var code = res.code || document.getElementById('mCodigo').value;
+    if (fotoNovaBase64){
+      chamar('enviarFotoMaterial', { code: code, base64: fotoNovaBase64, mimeType: 'image/jpeg' },
+        function(resFoto){
+          limparFormularioMaterial();
+          recarregarComMensagem(resFoto);
+        });
+    } else if (fotoRemover && fotoAtual){
+      chamar('removerFotoMaterial', { code: code }, function(resFoto){
+        limparFormularioMaterial();
+        recarregarComMensagem(resFoto);
+      });
+    } else {
+      limparFormularioMaterial();
+      recarregarComMensagem(res);
+    }
   });
 }
 function editarResponsavel(code){
