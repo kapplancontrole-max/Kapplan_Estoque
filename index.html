@@ -82,7 +82,33 @@
   .autoItem .desc{font-weight:600;font-size:15px}
   .autoItem .det{font-size:13px;color:var(--cinza);margin-top:1px}
   .autoVazio{padding:12px 13px;color:var(--cinza);font-size:14px}
-  @media (max-width:520px){ .acoes{grid-template-columns:1fr 1fr 1fr;gap:8px} .acao{font-size:16px;padding:18px 4px} header .operador{margin-left:0} }
+  @media (max-width:640px){
+    html,body{overflow-x:hidden}
+    header{grid-template-columns:1fr auto;grid-template-rows:auto auto;gap:4px 10px;padding:10px 12px}
+    header>div:first-child{grid-column:1;grid-row:1;min-width:0}
+    header .logo img{width:min(170px,46vw);border-radius:18px}
+    header .sub{grid-column:1/-1;grid-row:2;font-size:18px;white-space:normal}
+    header .operador{grid-column:2;grid-row:1;justify-self:end;gap:6px}
+    header .quem{font-size:13px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    header .quem small{font-size:11px}
+    header .sairBtn{padding:7px 10px;font-size:13px}
+    main{padding:14px 12px 92px}
+    .acoes{gap:8px}
+    .acao{font-size:16px;padding:18px 4px;border-radius:14px}
+    .acao .n{font-size:12px}
+    .acoes2{gap:8px}
+    .item{padding:11px 12px;gap:10px}
+    .saldo{font-size:18px}
+    .linhaItem{grid-template-columns:minmax(0,1fr) 80px 42px}
+    .sepItem .grade{grid-template-columns:minmax(0,1fr) 96px}
+    .filtros{grid-template-columns:1fr 1fr;gap:8px}
+    table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+    th,td{padding:8px;font-size:13px}
+    .principal{font-size:17px;padding:16px 10px}
+    .menuMais button{padding:17px;font-size:17px}
+    #view-login{margin-top:20px;padding:19px}
+    nav button{font-size:15px;padding:14px 2px}
+  }
 </style>
 </head>
 <body>
