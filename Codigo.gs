@@ -427,7 +427,8 @@ function rows_(name) {
 function num_(v) {
   if (v === '' || v === null || v === undefined) return 0;
   if (typeof v === 'number') return v;
-  var n = parseFloat(String(v).replace(/\./g, '').replace(',', '.'));
+  var t = String(v).trim();
+  var n = parseFloat(t.indexOf(',') >= 0 ? t.replace(/\./g, '').replace(',', '.') : t);
   return isNaN(n) ? 0 : n;
 }
 
